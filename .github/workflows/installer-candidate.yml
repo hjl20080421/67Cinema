@@ -11,6 +11,10 @@ on:
         description: Successful run of the pinned Windows mpv build
         type: string
         required: true
+      sign_installer:
+        description: Submit this verified installer to SignPath for approval
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,13 +24,21 @@ jobs:
   package-and-test:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 120
     env:
       MPV_RUN: ${{ inputs.mpv_run || github.event.workflow_run.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check signing prerequisites
+        if: inputs.sign_installer
+        shell: pwsh
+        env:
+          SIGNPATH_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_POLICY_SLUG != '' }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Release signing requires the main branch.' }
+          if ($env:SIGNPATH_CONFIGURED -ne 'true') { throw 'Set up the approved SignPath organization, project, policy and submitter secret before signing.' }
       - name: Check the player build result
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,5 +89,63 @@ jobs:
         with:
           name: windows-installer-candidate
           path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Prepare the installer for SignPath
+        id: signing_input
+        shell: pwsh
+        run: |
+          $version = (Get-Content package/app/version.txt -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer version.' }
+          $info = (Get-Item -LiteralPath "dist/67Cinema-Windows-x64-Setup-v$version-UNSIGNED.exe").VersionInfo
+          if ($info.ProductName -ne '67 Cinema' -or $info.ProductVersion -ne "$version.0" -or $info.FileVersion -ne "$version.0") {
+            throw 'The installer does not match the expected product metadata.'
+          }
+          New-Item -ItemType Directory -Path 'signpath-input' | Out-Null
+          Copy-Item -LiteralPath $info.FileName -Destination 'signpath-input/67Cinema-Setup.exe'
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "product_version=$version.0" >> $env:GITHUB_OUTPUT
+      - name: Retain the exact signing input
+        id: signing_artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: signpath-installer-input
+          path: signpath-input/67Cinema-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+      - name: Submit the 67 Cinema installer to SignPath
+        if: inputs.sign_installer
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.signing_artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 5400
+          output-artifact-directory: signpath-output
+          parameters: |
+            version: ${{ toJSON(steps.signing_input.outputs.product_version) }}
+      - name: Verify the signed installer and record its checksum
+        if: inputs.sign_installer
+        shell: powershell
+        env:
+          INSTALLER_VERSION: ${{ steps.signing_input.outputs.version }}
+        run: |
+          $version = $env:INSTALLER_VERSION
+          $zip = "dist/67Cinema-Windows-x64-Offline-v$version.zip"
+          $setup = "signed/67Cinema-Windows-x64-Setup-v$version.exe"
+          New-Item -ItemType Directory -Path 'signed' | Out-Null
+          Move-Item -LiteralPath 'signpath-output/67Cinema-Setup.exe' -Destination $setup
+          .\tests\verify-github-release.ps1 -CandidateZip $zip -CandidateSetup $setup -ExpectPlayerUpgrade -ExpectFoundationSignature
+          $digest = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "signed/67Cinema-Windows-x64-Setup-v$version-SHA256.txt" -Encoding ascii -Value "$digest  $([IO.Path]::GetFileName($setup))"
+      - name: Retain the verified signed installer
+        if: inputs.sign_installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: signed-windows-installer
+          path: signed/*
           if-no-files-found: error
           compression-level: 0

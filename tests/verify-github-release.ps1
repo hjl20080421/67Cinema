@@ -3,12 +3,14 @@ param(
     [string]$CandidateZip,
     [string]$CandidateSetup,
     [switch]$ExpectBundledTmdb,
-    [switch]$ExpectPlayerUpgrade
+    [switch]$ExpectPlayerUpgrade,
+    [switch]$ExpectFoundationSignature
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 if ([bool]$PublishedTag -eq [bool]$CandidateZip) { throw 'Choose a published release tag or a local candidate ZIP.' }
+if ($ExpectFoundationSignature -and -not ($PublishedTag -or $CandidateSetup)) { throw 'A signed EXE is required.' }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('67Cinema-github-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 $base = 'https://github.com/hjl20080421/67Cinema/releases/download'
@@ -36,10 +38,17 @@ try {
         if (([IO.File]::ReadAllText($setupHash) -split '\s+')[0] -ne (Get-FileHash -LiteralPath $CandidateSetup).Hash) {
             throw 'The published signed installer checksum does not match.'
         }
+    }
+    if ($PublishedTag -or $ExpectFoundationSignature) {
         $signature = Get-AuthenticodeSignature -LiteralPath $CandidateSetup
         if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-            throw 'The published executable does not have a trusted, timestamped signature.'
+            throw 'The installer does not have a trusted, timestamped signature.'
         }
+        if ($ExpectFoundationSignature -and
+            $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'SignPath Foundation') {
+            throw 'The installer signer is not SignPath Foundation.'
+        }
+        'PASS the EXE has a trusted Authenticode signature and timestamp.'
     }
     if ($CandidateSetup) {
         $setup = (Resolve-Path -LiteralPath $CandidateSetup).ProviderPath

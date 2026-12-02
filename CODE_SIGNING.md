@@ -5,15 +5,17 @@
 ## 构建和审核
 
 - [hjl20080421](https://github.com/hjl20080421) 维护源码和构建脚本，审核外部贡献，并负责审批签名请求。
-- 安装器的 GitHub Actions 构建和升级验证见 [Windows release checks](.github/workflows/windows.yml)。
+- 安装器的 GitHub Actions 构建、升级验证和签名流程见 [Verify Windows installer candidate](.github/workflows/installer-candidate.yml)。
 - 对将要发布的可执行文件，维护者核对构建来源、安装测试、发布说明和第三方组件材料，再审批签名。
 - 正式签名后的 EXE 需要验证签名和可信时间戳。Release 同时提供 SHA-256 校验文件。
 
 ## 当前状态
 
-项目正在准备 SignPath Foundation 申请。正式签名的目标文件是 67影院自己编译的 EXE 安装器。mpv 及其他上游工具随离线包安装，沿用各自的许可证。播放器构建将对应源码档案和校验值一并生成。详见 [mpv 构建](vendor/mpv/README.md)。
+已向 SignPath Foundation 提交申请，正在等待审核。签名目标是 67影院自己编译的 EXE 安装器。mpv 及其他上游工具随离线包安装，沿用各自的许可证。播放器构建将对应源码档案和校验值一并生成。详见 [mpv 构建](vendor/mpv/README.md)。
 
-未签名的 EXE 会在 GitHub 标为预发行版。如果 SignPath Foundation 接受申请，维护者会在 GitHub Actions 验证成功后审批签名。签名后的 EXE 仍需通过 Windows 签名和时间戳验证。
+未签名的 EXE 已发布为 [GitHub 预发行版](https://github.com/hjl20080421/67Cinema/releases/tag/v0.1.1-unsigned.1)。如果 SignPath Foundation 接受申请，维护者会在 GitHub Actions 验证成功后审批签名。签名后的 EXE 必须通过签发者、Windows 信任、时间戳和安装验证。
+
+获批后，使用 [安装器签名配置](setup/signpath-artifact.xml) 配置 SignPath 项目。将组织 ID、项目标识和签名策略标识设为 GitHub Actions 变量 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG` 和 `SIGNPATH_POLICY_SLUG`，将提交者令牌保存为 GitHub Actions 密钥 `SIGNPATH_API_TOKEN`。在主分支手动运行候选安装器流程时启用 `sign_installer`。流程会保留签名并验证通过的 EXE 和校验文件，供发布时使用。
 
 ## 用户数据和外部服务
 
