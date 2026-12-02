@@ -152,7 +152,7 @@ $config | Add-Member -NotePropertyName legacy_extra_setting -NotePropertyValue '
 [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 8))
 [IO.File]::WriteAllText($session, 'fixture download session')
 $dataFiles = @($configPath,$session)
-foreach ($name in 'viewing-stats.json','playback-progress.json','subtitle-status.json') {
+foreach ($name in 'viewing-stats.json','playback-progress.json','subtitle-status.json','desktop-diagnostics.json') {
     $file = Join-Path $paths.Destination $name
     [IO.File]::WriteAllText($file,'{}')
     $dataFiles += $file

@@ -36,6 +36,10 @@
 
 仓库文本使用 UTF-8 和 LF 换行。PowerShell 脚本带 BOM，让 Windows PowerShell 5.1 能正确读取中文，其余文本使用无 BOM 的 UTF-8。构建时，安装包中的 `.cmd` 会写成 Windows 使用的 CRLF 换行。可以运行 `python tests/check-encoding.py` 检查已纳入 Git 的文件，GitHub Actions 会在构建前执行相同检查。
 
+在 Windows PowerShell 5.1 运行 `tests/verify-core.ps1` 可验证旧配置兼容、下载目录切换后的会话保留、95% 完播阈值、续播记录和诊断恢复。此测试使用独立的临时目录。
+
+应用在安装目录的 `desktop-diagnostics.json` 中保留最近 100 条事件，用于退出后排查问题。记录只有应用版本、事件类型和时间，可以从「关于 67影院」导出。
+
 67影院 自有源码和文档采用 [MIT 许可证](LICENSE)。第三方组件遵循各自的许可证。构建和签名见 [mpv 构建](vendor/mpv/README.md) 和 [Code signing policy / 代码签名政策](CODE_SIGNING.md)。
 
 ## 数据致谢

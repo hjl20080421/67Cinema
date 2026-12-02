@@ -1,6 +1,12 @@
 ﻿$script:releasePage = 'https://github.com/hjl20080421/67Cinema/releases'
 $script:desktopVersion = [version]([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'version.txt')).Trim())
 $script:diagnosticEvents = [Collections.Generic.Queue[object]]::new()
+$script:diagnosticPath = $null
+$script:diagnosticLimit = 100
+$script:diagnosticKinds = @(
+    'app.open', 'config.error', 'ui.error', 'search.error', 'update.available',
+    'update.current', 'update.error', 'tmdb.saved', 'tmdb.rejected'
+)
 
 function Compare-DesktopRelease {
     param([version]$Current, [string]$Tag)
@@ -136,11 +142,52 @@ function Save-DesktopRelease {
     } finally { [IO.File]::Delete($temporary) }
 }
 
-function Add-DesktopDiagnostic {
-    param([ValidateSet('app.open','ui.error','search.error','update.available','update.current','update.error','tmdb.saved','tmdb.rejected')][string]$Event)
+function Initialize-DesktopDiagnostics {
+    param([string]$Path)
 
-    if ($script:diagnosticEvents.Count -ge 100) { [void]$script:diagnosticEvents.Dequeue() }
-    $script:diagnosticEvents.Enqueue([pscustomobject]@{ time_utc = [datetime]::UtcNow.ToString('o'); event = $Event })
+    $script:diagnosticPath = $Path
+    $script:diagnosticEvents.Clear()
+    try {
+        $file = [IO.FileInfo]::new($Path)
+        if (-not $file.Exists -or $file.Length -gt 64KB) { return }
+        $report = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+        foreach ($row in $report.events) {
+            if ($row.event -isnot [string] -or $row.event -cnotin $script:diagnosticKinds) { continue }
+            $time = $row.time_utc
+            if ($time -isnot [datetime]) {
+                $parsed = [datetimeoffset]::MinValue
+                if ($time -isnot [string] -or -not [datetimeoffset]::TryParseExact($time, 'o',
+                        [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) { continue }
+                $time = $parsed.UtcDateTime
+            }
+            Add-DesktopDiagnosticEvent -Event $row.event -Time $time
+        }
+    } catch {
+        # A damaged or inaccessible diagnostic file must not block startup.
+    }
+}
+
+function Add-DesktopDiagnosticEvent {
+    param([string]$Event, [datetime]$Time)
+
+    if ($script:diagnosticEvents.Count -ge $script:diagnosticLimit) { [void]$script:diagnosticEvents.Dequeue() }
+    $script:diagnosticEvents.Enqueue([pscustomobject]@{
+        time_utc = $Time.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+        event = $Event
+    })
+}
+
+function Add-DesktopDiagnostic {
+    param([string]$Event)
+
+    if ($Event -cnotin $script:diagnosticKinds) { throw 'Unknown desktop diagnostic event.' }
+    Add-DesktopDiagnosticEvent -Event $Event -Time ([datetime]::UtcNow)
+    if ($script:diagnosticPath) {
+        try { Export-DesktopDiagnostics -Path $script:diagnosticPath }
+        catch {
+            # Keep the in-memory report available if the local snapshot cannot be saved.
+        }
+    }
 }
 
 function Export-DesktopDiagnostics {

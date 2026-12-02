@@ -33,6 +33,9 @@ jobs:
           persist-credentials: false
       - name: Check repository text encoding
         run: python tests/check-encoding.py
+      - name: Verify configuration, playback progress, downloads, and diagnostics
+        shell: powershell
+        run: .\tests\verify-core.ps1
       - name: Check signing prerequisites
         if: inputs.sign_installer
         shell: pwsh

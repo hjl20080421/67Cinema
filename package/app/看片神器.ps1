@@ -66,10 +66,15 @@ $ScriptDir = $PSScriptRoot
 . (Join-Path $ScriptDir '影视核心.ps1')
 . (Join-Path $ScriptDir '后台任务.ps1')
 . (Join-Path $ScriptDir '桌面版本.ps1')
+if (-not $isTestRun) { Initialize-DesktopDiagnostics -Path (Join-Path $ScriptDir 'desktop-diagnostics.json') }
 Add-DesktopDiagnostic 'app.open'
 $LibScript = Join-Path $ScriptDir '影视核心.ps1'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$cfg = Load-Config
+try { $cfg = Load-Config }
+catch {
+    Add-DesktopDiagnostic 'config.error'
+    throw
+}
 . (Join-Path $ScriptDir '界面语言.ps1')
 if ($cfg.ui_language -in @('zh-CN','en')) {
     $script:uiLanguage = $cfg.ui_language

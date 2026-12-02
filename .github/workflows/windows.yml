@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Check repository text encoding
         run: python tests/check-encoding.py
+      - name: Verify configuration, playback progress, downloads, and diagnostics
+        shell: powershell
+        run: .\tests\verify-core.ps1
       - name: Build offline ZIP
         run: python build.py
       - name: Verify clean install, upgrade and app startup
