@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Join-Path ([IO.Path]::GetTempPath()) ('67Cinema-launch-test-' + [guid]::NewGuid().ToString('N'))
 $fixture = Join-Path $root 'fixture'

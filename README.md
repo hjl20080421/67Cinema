@@ -34,6 +34,8 @@
 
 在 Windows PowerShell 5.1 用 `tests/verify.ps1` 验证安装、取消和原址升级。GitHub Actions 也会构建和运行测试。源码只包含空白配置模板。安装后可在「关于 67影院」配置自己的 TMDB 凭据，或使用公共目录。
 
+仓库文本使用 UTF-8 和 LF 换行。PowerShell 脚本带 BOM，让 Windows PowerShell 5.1 能正确读取中文，其余文本使用无 BOM 的 UTF-8。构建时，安装包中的 `.cmd` 会写成 Windows 使用的 CRLF 换行。可以运行 `python tests/check-encoding.py` 检查已纳入 Git 的文件，GitHub Actions 会在构建前执行相同检查。
+
 67影院 自有源码和文档采用 [MIT 许可证](LICENSE)。第三方组件遵循各自的许可证。构建和签名见 [mpv 构建](vendor/mpv/README.md) 和 [Code signing policy / 代码签名政策](CODE_SIGNING.md)。
 
 ## 数据致谢

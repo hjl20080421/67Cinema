@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$PublishedTag,
     [string]$CandidateZip,
     [string]$CandidateSetup,

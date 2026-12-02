@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check repository text encoding
+        run: python tests/check-encoding.py
       - name: Build offline ZIP
         run: python build.py
       - name: Verify clean install, upgrade and app startup

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$PlayerArchive)
+﻿param([Parameter(Mandatory)][string]$PlayerArchive)
 
 $ErrorActionPreference = 'Stop'
 $archive = (Resolve-Path -LiteralPath $PlayerArchive).ProviderPath
