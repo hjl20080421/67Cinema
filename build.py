@@ -114,7 +114,7 @@ def package_files(tools, verified_mpv):
     if not verified_mpv:
         yield PACKAGE / "第三方组件.txt", "第三方组件.txt"
     yield ROOT / "LICENSE", "LICENSE-67Cinema.txt"
-    for notice in sorted((PACKAGE / "licenses").iterdir()):
+    for notice in sorted((PACKAGE / "licenses").iterdir(), key=lambda file: file.name):
         if not notice.is_file() or notice.is_symlink():
             raise ValueError(f"Unexpected third-party notice: {notice.name}")
         if not verified_mpv or notice.name.startswith(("aria2-", "Python-")):
