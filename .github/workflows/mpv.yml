@@ -1,0 +1,395 @@
+# Windows build adapted from immuch360/libmpv-builds, MIT. See vendor/mpv/UPSTREAM-LICENSE.
+name: Build mpv from pinned source
+
+on:
+  push:
+    branches: [release/mpv-source-complete]
+    paths: ['.github/workflows/mpv.yml', 'vendor/mpv/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mpv-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RECIPE_REPOSITORY: Predidit/libmpv-win32-video-cmake
+  RECIPE_REF: fdf75129fc694b5ca555ce73cffc43bb6943ae13
+  FFMPEG_REF: 5b9a3ad71a4b54979e7afc3a1a4269763c4f41fc
+  MPV_REF: 0b7ed670f7c353dd3dd4f8ae0fc788a181a15aa6
+  LUAJIT_REF: b82d612fe6d4d9901e63cb9fb9d7ddd201b03180
+  TOOLCHAIN_CACHE: 67cinema-mpv-toolchain-x64-v1
+
+jobs:
+  sources:
+    name: Library sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container: ghcr.io/immuch360/libmpv-build@sha256:c7dffe77b57d98b10e327dde12d3977faf4cb90aa7cb4f5eeac4e9d68d724239
+    steps:
+      - name: Check out integration files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: app-source
+          sparse-checkout: vendor/mpv
+
+      - name: Check out the pinned overlay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: immuch360/libmpv-builds
+          ref: c8812d7a8d8732f5d1f77ee3cad5877e308476fd
+          path: builds
+          sparse-checkout: windows
+
+      - name: Check out the recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: ${{ env.RECIPE_REPOSITORY }}
+          ref: ${{ env.RECIPE_REF }}
+          path: recipe
+
+      - name: Meson and the FFmpeg and mpv files
+        run: |
+          python -m pip --version || pacman -Sy --needed --noconfirm python-pip
+          python -m pip install --break-system-packages --require-hashes \
+            -r builds/windows/meson-requirements.txt
+          meson --version
+          ninja --version
+          bash app-source/vendor/mpv/configure-recipe.sh builds/windows recipe "$LUAJIT_REF"
+
+      - name: Download what mpv needs
+        run: |
+          cmake -DTARGET_ARCH=x86_64-w64-mingw32 -DCOMPILER_TOOLCHAIN=clang \
+            -DCMAKE_INSTALL_PREFIX="$PWD/clang_root" -DMINGW_INSTALL_PREFIX="$PWD/build_x86_64/x86_64-w64-mingw32" \
+            -DSINGLE_SOURCE_LOCATION="$PWD/src_packages" -DRUSTUP_LOCATION="$PWD/clang_root/install_rustup" \
+            -DIMMUCH360_FFMPEG_REF="$FFMPEG_REF" -DIMMUCH360_MPV_REF="$MPV_REF" \
+            -G Ninja -B build_x86_64 -S recipe
+          # Enumerate the packages actually required by the mpv target.
+          ninja -C build_x86_64 -t inputs mpv \
+            | grep -oE 'packages/[^/]+-prefix/src/[^/]+-stamp/' | sed -E 's#packages/([^/]+)-prefix/.*#\1#' \
+            | sort -u > packages.txt
+          if ! grep -qx ffmpeg packages.txt || ! grep -qx mpv packages.txt; then
+            echo "no mpv dependency graph"
+            exit 1
+          fi
+          mapfile -t downloads < <(sed 's/$/-download/' packages.txt)
+          echo "${#downloads[@]} packages"
+          ninja -C build_x86_64 "${downloads[@]}"
+
+      - name: Check the sources out at their pins
+        run: |
+          mapfile -t packages < packages.txt
+          bash builds/windows/pin_sources.sh builds/windows/sources.lock src_packages pinned "${packages[@]}"
+          test "$(git -C src_packages/mpv rev-parse HEAD)" = "$MPV_REF"
+          test "$(git -C src_packages/ffmpeg rev-parse HEAD)" = "$FFMPEG_REF"
+          test "$(git -C src_packages/luajit rev-parse HEAD)" = "$LUAJIT_REF"
+
+      - name: List the commits
+        run: |
+          {
+            echo "# package  repository or archive  commit or SHA-256"
+            while read -r p; do
+              d="src_packages/$p"
+              if [ -d "$d/.git" ]; then
+                echo "$p $(git -C "$d" remote get-url origin) $(git -C "$d" rev-parse HEAD)"
+              else
+                for f in "$d"/*.tar.*; do
+                  if [ -f "$f" ]; then echo "$p $(basename "$f") $(sha256sum "$f" | cut -d' ' -f1)"; fi
+                done
+              fi
+            done < packages.txt
+          } > SOURCES.txt
+          cat SOURCES.txt
+
+      - name: Pack the sources
+        run: |
+          mapfile -t dirs < <(sed 's#^#src_packages/#' packages.txt)
+          # With git data for the build jobs, which check the commits out as they are
+          tar -cf - packages.txt SOURCES.txt "${dirs[@]}" | zstd -T0 -3 -q -o build-sources.tar.zst
+          # Export the matching sources and build recipe without Git metadata.
+          rm -rf recipe/.git
+          cp app-source/vendor/mpv/README.md BUILD-INPUTS.md
+          tar --exclude=.git -cf - SOURCES.txt BUILD-INPUTS.md recipe builds/windows app-source/vendor/mpv "${dirs[@]}" \
+            | xz -T0 -6 > "67Cinema-mpv-corresponding-source.tar.xz"
+          ls -l build-sources.tar.zst "67Cinema-mpv-corresponding-source.tar.xz"
+
+      - name: Upload the sources for the build jobs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-sources
+          path: build-sources.tar.zst
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload the sources for the release
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-sources
+          path: 67Cinema-mpv-corresponding-source.tar.xz
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+  toolchain:
+    name: LLVM and mingw-w64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    container: ghcr.io/immuch360/libmpv-build@sha256:c7dffe77b57d98b10e327dde12d3977faf4cb90aa7cb4f5eeac4e9d68d724239
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - name: Check out the toolchain pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: immuch360/libmpv-builds
+          ref: c8812d7a8d8732f5d1f77ee3cad5877e308476fd
+          path: builds
+          sparse-checkout: windows
+
+      - name: Cache key
+        id: key
+        run: |
+          # The toolchain pins are part of the key, so that a new LLVM or mingw-w64 commit builds a new toolchain
+          pins=$(awk '$1 == "llvm" || $1 == "mingw-w64" || $1 == "cppwinrt"' \
+            builds/windows/sources.lock | sort | sha256sum | cut -c1-16)
+          echo "key=$TOOLCHAIN_CACHE-$RECIPE_REF-$pins" >> "$GITHUB_OUTPUT"
+
+      - name: Look for it in the cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            clang_root
+            build_x86_64
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Check out the recipe
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: ${{ env.RECIPE_REPOSITORY }}
+          ref: ${{ env.RECIPE_REF }}
+          path: recipe
+
+      - name: Build LLVM, then the mingw-w64 runtime of each target
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git config --global --add safe.directory '*'
+          # The recipe applies its patches with "git am --3way", which records a commit and needs a committer
+          git config --global user.name "libmpv build"
+          git config --global user.email "libmpv-build@localhost"
+          python -m pip --version || pacman -Sy --needed --noconfirm python-pip
+          python -m pip install --break-system-packages --require-hashes \
+            -r builds/windows/meson-requirements.txt
+          for bit in x86_64; do
+            cmake -DTARGET_ARCH="$bit-w64-mingw32" -DCOMPILER_TOOLCHAIN=clang \
+              -DCMAKE_INSTALL_PREFIX="$PWD/clang_root" -DMINGW_INSTALL_PREFIX="$PWD/build_$bit/$bit-w64-mingw32" \
+              -DSINGLE_SOURCE_LOCATION="$PWD/src_packages" -DRUSTUP_LOCATION="$PWD/clang_root/install_rustup" \
+              -G Ninja -B "build_$bit" -S recipe
+            if [ "$bit" = x86_64 ]; then
+              # The git sources first, checked out at their pins; the toolchain is never built from the heads
+              ninja -C "build_$bit" llvm-download mingw-w64-download cppwinrt-download
+              bash builds/windows/pin_sources.sh builds/windows/sources.lock \
+                src_packages pinned llvm mingw-w64 cppwinrt
+              # LLVM itself is shared by both targets; no profile guided second build, which would add about 1.5 hours
+              ninja -C "build_$bit" llvm
+            fi
+            ninja -C "build_$bit" llvm-clang
+          done
+
+      - name: Keep runtime licenses and the x64 toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          lic=clang_root/share/immuch360-licenses
+          mkdir -p "$lic/llvm-runtimes" "$lic/mingw-w64"
+          for d in libcxx libcxxabi libunwind compiler-rt; do
+            if [ -f "src_packages/llvm/$d/LICENSE.TXT" ]; then
+              cp "src_packages/llvm/$d/LICENSE.TXT" "$lic/llvm-runtimes/$d-LICENSE.TXT"
+            fi
+          done
+          cp src_packages/mingw-w64/COPYING "$lic/mingw-w64/COPYING" || true
+          cp src_packages/mingw-w64/mingw-w64-libraries/winpthreads/COPYING "$lic/mingw-w64/winpthreads-COPYING" || true
+          ls -R "$lic"
+          rm -rf build_*/toolchain build_*/packages src_packages
+          du -sh clang_root build_x86_64
+
+      - name: Save it in the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            clang_root
+            build_x86_64
+          key: ${{ steps.key.outputs.key }}
+
+  libmpv:
+    name: Build mpv.exe for Windows x64
+    needs: [sources, toolchain]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    container: ghcr.io/immuch360/libmpv-build@sha256:c7dffe77b57d98b10e327dde12d3977faf4cb90aa7cb4f5eeac4e9d68d724239
+    env:
+      ARCH: x86_64
+      BUILD_IMAGE: ghcr.io/immuch360/libmpv-build@sha256:c7dffe77b57d98b10e327dde12d3977faf4cb90aa7cb4f5eeac4e9d68d724239
+    steps:
+      - name: Git settings
+        run: |
+          git config --global --add safe.directory '*'
+          # The recipe applies its patches with "git am --3way", which records a commit and needs a committer
+          git config --global user.name "libmpv build"
+          git config --global user.email "libmpv-build@localhost"
+
+      - name: Check out integration files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: app-source
+          sparse-checkout: vendor/mpv
+
+      - name: Check out the pinned overlay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: immuch360/libmpv-builds
+          ref: c8812d7a8d8732f5d1f77ee3cad5877e308476fd
+          path: builds
+          sparse-checkout: windows
+
+      - name: Check out the recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: ${{ env.RECIPE_REPOSITORY }}
+          ref: ${{ env.RECIPE_REF }}
+          path: recipe
+
+      - name: Restore the toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            clang_root
+            build_x86_64
+          key: ${{ needs.toolchain.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Download the sources
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: build-sources
+
+      - name: Unpack the sources, Meson and the FFmpeg and mpv files
+        run: |
+          zstd -d -q -c build-sources.tar.zst | tar -xf -
+          rm build-sources.tar.zst
+          python -m pip --version || pacman -Sy --needed --noconfirm python-pip
+          python -m pip install --break-system-packages --require-hashes \
+            -r builds/windows/meson-requirements.txt
+          bash app-source/vendor/mpv/configure-recipe.sh builds/windows recipe "$LUAJIT_REF"
+
+      - name: Build mpv.exe
+        run: |
+          cmake -DTARGET_ARCH="$ARCH-w64-mingw32" -DCOMPILER_TOOLCHAIN=clang \
+            -DCMAKE_INSTALL_PREFIX="$PWD/clang_root" -DMINGW_INSTALL_PREFIX="$PWD/build_$ARCH/$ARCH-w64-mingw32" \
+            -DSINGLE_SOURCE_LOCATION="$PWD/src_packages" -DRUSTUP_LOCATION="$PWD/clang_root/install_rustup" \
+            -DCLANG_PACKAGES_LTO=ON -DIMMUCH360_FFMPEG_REF="$FFMPEG_REF" -DIMMUCH360_MPV_REF="$MPV_REF" \
+            -G Ninja --fresh -B "build_$ARCH" -S recipe
+          ninja -C "build_$ARCH" mpv
+
+      - name: Archive
+        id: archive
+        run: |
+          shopt -s nullglob
+          dirs=("build_$ARCH/mpv-$ARCH-"*-git-*)
+          if [ ${#dirs[@]} != 1 ] || [ ! -d "${dirs[0]}" ]; then
+            echo "expected one mpv folder: ${dirs[*]}"
+            exit 1
+          fi
+          dev=${dirs[0]}
+          name=67Cinema-mpv-Windows-x64
+          for f in mpv.exe mpv.com; do
+            [ -f "$dev/$f" ] || { echo "missing $f"; exit 1; }
+          done
+
+          ninja -C "build_$ARCH" -t inputs mpv \
+            | grep -oE 'packages/[^/]+-prefix/src/[^/]+-stamp/' | sed -E 's#packages/([^/]+)-prefix/.*#\1#' \
+            | sort -u > "packages-$ARCH.txt"
+          # Include each library's license alongside the binaries.
+          while read -r p; do
+            src="src_packages/$p"
+            mkdir -p "$dev/licenses/$p"
+            for f in "$src"/LICENSE* "$src"/LICENCE* "$src"/COPYING* "$src"/Copyright "$src"/COPYRIGHT "$src"/NOTICE* "$src"/LICENSES; do
+              if [ -e "$f" ]; then cp -r "$f" "$dev/licenses/$p/"; fi
+            done
+            rmdir --ignore-fail-on-non-empty "$dev/licenses/$p"
+          done < "packages-$ARCH.txt"
+          cp -r clang_root/share/immuch360-licenses/. "$dev/licenses/"
+
+          {
+            echo "mpv.exe for Windows $ARCH, built by $GITHUB_REPOSITORY"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "repository commit: $GITHUB_SHA"
+            echo "recipe: https://github.com/$RECIPE_REPOSITORY at $RECIPE_REF, with windows/ffmpeg.cmake and windows/mpv.cmake"
+            echo "container: $BUILD_IMAGE"
+            echo "sources: pinned in windows/sources.lock and this workflow"
+            echo "mpv: $MPV_REF ($(git -C src_packages/mpv describe --tags --always 2>/dev/null))"
+            echo "FFmpeg: $FFMPEG_REF ($(git -C src_packages/ffmpeg describe --tags --always 2>/dev/null))"
+            echo "target: $ARCH-w64-mingw32, $(grep -E '^GCC_ARCH:' "build_$ARCH/CMakeCache.txt")"
+            echo "LLVM: $(clang_root/bin/clang --version | head -1)"
+            echo
+            echo "Libraries (package, repository or archive, commit or SHA-256):"
+            awk 'NR == FNR { keep[$1]; next } $1 in keep' "packages-$ARCH.txt" SOURCES.txt
+          } > "$dev/BUILDINFO.txt"
+          cp "$dev/BUILDINFO.txt" "BUILDINFO-$ARCH.txt"
+          cat "BUILDINFO-$ARCH.txt"
+
+          clang_root/bin/llvm-readobj --coff-imports "$dev/mpv.exe" > mpv-imports.txt
+          if grep -qi 'd3dcompiler_43.dll' mpv-imports.txt; then
+            echo "The player still requires the legacy compiler DLL."
+            exit 1
+          fi
+          (cd "$dev" && 7z a -m0=lzma2 -mx=7 -ms=on "../../$name.7z" mpv.exe mpv.com BUILDINFO.txt licenses > /dev/null)
+          sha256sum "$name.7z" | tee "$name.7z.sha256"
+          echo "file=$name.7z" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: archive-x86_64
+          path: |
+            ${{ steps.archive.outputs.file }}
+            ${{ steps.archive.outputs.file }}.sha256
+            BUILDINFO-x86_64.txt
+            mpv-imports.txt
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Collect the build logs
+        if: always()
+        run: |
+          mkdir -p "logs-$ARCH"
+          find "build_$ARCH" -type f \( -iname '*-*.log' -o -path '*/ffbuild/config.log' -o -name meson-log.txt \) \
+            -exec cp --parents {} "logs-$ARCH/" \; 2>/dev/null || true
+          tar -cf - "logs-$ARCH" | zstd -T0 -q -o "logs-$ARCH.tar.zst"
+
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: logs-x86_64
+          path: logs-x86_64.tar.zst
+          retention-days: 7
+          if-no-files-found: ignore
