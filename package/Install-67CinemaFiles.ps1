@@ -145,10 +145,12 @@ function Get-BundledToolArchive($Package) {
 $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($architecture -ne 'AMD64') { throw '此安装包适用于 Windows x64。 / This installer requires Windows x64.' }
 
+$playerArchiveHash = 'F259B5FD4B5C395617C948A4FADCDF55BBA1C5282FB7C13E88626B3F71072BAF'
+$replacePlayerOnUpgrade = $false
 $packages = @(
     @{
         Name = 'mpv'; Folder = 'mpv'; Archive = 'mpv.7z'; Nested = ''; Executable = 'mpv.exe'
-        Hash = 'F259B5FD4B5C395617C948A4FADCDF55BBA1C5282FB7C13E88626B3F71072BAF'
+        Hash = $playerArchiveHash; ReplaceOnUpgrade = $replacePlayerOnUpgrade
     },
     @{
         Name = 'aria2'; Folder = 'aria2'; Archive = 'aria2.zip'; Nested = 'aria2-1.37.0-win-64bit-build1'; Executable = 'aria2c.exe'
@@ -180,7 +182,8 @@ try {
     foreach ($package in $packages) {
         $cancellation.ThrowIfCancellationRequested()
         $index++
-        if ($Upgrade -and [IO.File]::Exists((Join-Path $Destination ('tools\' + $package.Folder + '\' + $package.Executable)))) {
+        if ($Upgrade -and -not $package.ReplaceOnUpgrade -and
+            [IO.File]::Exists((Join-Path $Destination ('tools\' + $package.Folder + '\' + $package.Executable)))) {
             continue
         }
         $description = '正在校验 {0}（{1}/{2}） / Checking {0} ({1}/{2})' -f $package.Name, $index, $packages.Count

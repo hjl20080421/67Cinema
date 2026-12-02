@@ -1,7 +1,8 @@
 ï»¿param(
     [string]$ReleaseZip,
     [string]$LegacyZip,
-    [switch]$ExpectBundledTmdb
+    [switch]$ExpectBundledTmdb,
+    [switch]$ExpectPlayerUpgrade
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -158,6 +159,8 @@ foreach ($name in 'viewing-stats.json','playback-progress.json','subtitle-status
 }
 $before = @{}
 foreach ($file in $dataFiles) { $before[$file] = (Get-FileHash -LiteralPath $file).Hash }
+$playerMarker = Join-Path $paths.Destination 'tools\mpv\previous-player-marker.txt'
+if ($ExpectPlayerUpgrade) { [IO.File]::WriteAllText($playerMarker, 'previous player') }
 & $worker @paths -Upgrade
 foreach ($file in $dataFiles) {
     if ((Get-FileHash -LiteralPath $file).Hash -ne $before[$file]) { throw 'Upgrade modified existing user data' }
@@ -166,6 +169,13 @@ $backup = Get-ChildItem -LiteralPath $paths.Destination -Directory -Filter '67å½
 if (-not $backup -or ($oldEntryHash -and
     (Get-FileHash -LiteralPath (Join-Path $backup.FullName $entry)).Hash -ne $oldEntryHash)) {
     throw 'Installer did not back up the existing application'
+}
+if ($ExpectPlayerUpgrade) {
+    if ([IO.File]::Exists($playerMarker) -or
+        -not [IO.File]::Exists((Join-Path $backup.FullName 'tools-mpv\previous-player-marker.txt'))) {
+        throw 'Upgrade did not replace and back up the existing player.'
+    }
+    'PASS in-place upgrade replaces mpv and backs up the previous player.'
 }
 $upgraded = Load-Config
 if ($upgraded.config_version -ne 1 -or $upgraded.legacy_extra_setting -ne 'keep') { throw 'Config compatibility failed' }

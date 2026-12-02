@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import tarfile
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
@@ -36,9 +37,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def prepare_tools(cache):
+def prepare_tools(cache, verified_mpv=None):
     cache.mkdir(parents=True, exist_ok=True)
+    paths = {}
     for name, (url, expected) in TOOLS.items():
+        if name == "mpv.7z" and verified_mpv:
+            paths[name] = verified_mpv[0]
+            continue
         archive = cache / name
         if not archive.exists():
             temporary = archive.with_suffix(".part")
@@ -52,9 +57,38 @@ def prepare_tools(cache):
                 temporary.unlink(missing_ok=True)
         if digest(archive) != expected:
             raise ValueError(f"SHA-256 mismatch: {name}")
+        paths[name] = archive
+    return paths
 
 
-def package_files(cache):
+def check_mpv_bundle(directory):
+    name = "67Cinema-mpv-Windows-x64.7z"
+    binary = directory / name
+    checksum = (directory / f"{name}.sha256").read_text(encoding="ascii").split()
+    if len(checksum) != 2 or checksum[1] != name or checksum[0] != digest(binary):
+        raise ValueError("mpv build artifact checksum mismatch.")
+    info = directory / "BUILDINFO-x86_64.txt"
+    sources = directory / "67Cinema-mpv-corresponding-source.tar.xz"
+    if not info.is_file() or not sources.is_file():
+        raise ValueError("mpv build information and matching sources must accompany the binary.")
+    with tarfile.open(sources, "r|xz") as archive:
+        manifest = archive.next()
+        if not manifest or manifest.name != "SOURCES.txt" or not manifest.isfile() or manifest.size > 128 * 1024:
+            raise ValueError("The mpv source archive is missing its dependency manifest.")
+        with archive.extractfile(manifest) as stream:
+            source_rows = {row for row in stream.read().decode("utf-8").splitlines() if row and not row.startswith("#")}
+    build_rows = info.read_text(encoding="utf-8").splitlines()
+    libraries = "Libraries (package, repository or archive, commit or SHA-256):"
+    if libraries not in build_rows:
+        raise ValueError("mpv build information is missing the dependency list.")
+    dependency_rows = {row for row in build_rows[build_rows.index(libraries) + 1:] if row}
+    components = {row.split()[0] for row in dependency_rows}
+    if not {"mpv", "ffmpeg", "luajit"} <= components or not dependency_rows <= source_rows:
+        raise ValueError("mpv binary and corresponding-source manifests do not match.")
+    return binary, info, sources
+
+
+def package_files(tools, verified_mpv):
     entry = PACKAGE / "app"
     names = (PACKAGE / "app-files.txt").read_text(encoding="utf-8").splitlines()
     if len(names) != len(set(names)) or set(names) != {file.name for file in entry.iterdir()}:
@@ -64,18 +98,21 @@ def package_files(cache):
         if not file.is_file() or file.is_symlink() or name.lower() in {"config.json", "tmdb-access.bin"}:
             raise ValueError(f"Unexpected application file: {name}")
         yield file, f"app/{name}"
-    for name in ("Install-67CinemaFiles.ps1", "Setup-67Cinema.ps1", "Setup-67Cinema.cmd", "安装说明.txt", "第三方组件.txt"):
+    for name in ("Install-67CinemaFiles.ps1", "Setup-67Cinema.ps1", "Setup-67Cinema.cmd", "安装说明.txt"):
         yield PACKAGE / name, name
+    if not verified_mpv:
+        yield PACKAGE / "第三方组件.txt", "第三方组件.txt"
     yield ROOT / "LICENSE", "LICENSE-67Cinema.txt"
     for notice in sorted((PACKAGE / "licenses").iterdir()):
         if not notice.is_file() or notice.is_symlink():
             raise ValueError(f"Unexpected third-party notice: {notice.name}")
-        yield notice, f"licenses/{notice.name}"
-    for name in TOOLS:
-        yield cache / name, f"dependencies/{name}"
+        if not verified_mpv or notice.name.startswith(("aria2-", "Python-")):
+            yield notice, f"licenses/{notice.name}"
+    for name, path in tools.items():
+        yield path, f"dependencies/{name}"
 
 
-def build(output, cache, bundled_tmdb=None):
+def build(output, cache, bundled_tmdb=None, mpv_bundle=None):
     config = json.loads((PACKAGE / "app" / "config.example.json").read_text(encoding="utf-8-sig"))
     if any(config.get(name) for name in PUBLIC_SETTINGS) or "use_packaged_tmdb" in config:
         raise ValueError("Example settings contain personal or bundled credentials.")
@@ -83,24 +120,45 @@ def build(output, cache, bundled_tmdb=None):
         with gzip.open(bundled_tmdb, "rb") as key_file:
             if not re.fullmatch(rb"[0-9a-fA-F]{32}", key_file.read(33)):
                 raise ValueError("Bundled TMDB file is not a valid v3 key envelope.")
-    prepare_tools(cache)
+    verified_mpv = check_mpv_bundle(mpv_bundle) if mpv_bundle else None
+    tools = prepare_tools(cache, verified_mpv)
     version = (PACKAGE / "app" / "version.txt").read_text(encoding="ascii").strip()
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"67Cinema-Windows-x64-Offline-v{version}.zip"
     temporary = target.with_suffix(".tmp")
     try:
         with ZipFile(temporary, "w") as archive:
-            for path, name in package_files(cache):
+            for path, name in package_files(tools, verified_mpv):
                 info = ZipInfo("67Cinema-Windows/" + name)
                 info.compress_type = ZIP_STORED if name.startswith("dependencies/") else ZIP_DEFLATED
                 if path.suffix.lower() in {".ps1", ".xaml", ".json", ".py", ".cs", ".lua", ".conf", ".md", ".txt", ".cmd"}:
                     contents = path.read_bytes().replace(b"\r\n", b"\n")
+                    if verified_mpv and name == "Install-67CinemaFiles.ps1":
+                        old_hash = TOOLS["mpv.7z"][1].upper().encode("ascii")
+                        upgrade_flag = b"$replacePlayerOnUpgrade = $false"
+                        if contents.count(old_hash) != 1 or contents.count(upgrade_flag) != 1:
+                            raise ValueError("The installer player hash or upgrade flag changed.")
+                        contents = contents.replace(old_hash, digest(verified_mpv[0]).upper().encode("ascii"))
+                        contents = contents.replace(upgrade_flag, b"$replacePlayerOnUpgrade = $true")
                     if path.suffix.lower() == ".cmd":
                         contents = contents.replace(b"\n", b"\r\n")
                     archive.writestr(info, contents)
                 else:
                     with path.open("rb") as source, archive.open(info, "w") as destination:
                         shutil.copyfileobj(source, destination)
+            if verified_mpv:
+                binary, info, sources = verified_mpv
+                notices = (PACKAGE / "第三方组件.txt").read_text(encoding="utf-8-sig")
+                other_notices = notices[notices.index("aria2 1.37.0"):]
+                archive.writestr("67Cinema-Windows/第三方组件.txt", (
+                    "67影院 · 第三方组件\n\n"
+                    "mpv 由 67影院公开构建流程从固定源码构建，作为独立程序运行。\n"
+                    "播放器及依赖的许可证位于安装后的 tools/mpv/licenses。\n"
+                    "对应源码档案与本安装包一起提供，可以从同一 GitHub 预发行版下载。\n\n"
+                    f"播放器 SHA-256：{digest(binary)}\n"
+                    f"{sources.name} SHA-256：{digest(sources)}\n\n"
+                    + info.read_text(encoding="utf-8") + "\n" + other_notices
+                ))
             if bundled_tmdb:
                 archive.writestr("67Cinema-Windows/app/tmdb-access.bin", bundled_tmdb.read_bytes())
         with ZipFile(temporary) as archive:
@@ -119,5 +177,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--dependency-cache", type=Path, default=PACKAGE / "dependencies")
     parser.add_argument("--bundled-tmdb", type=Path, help="Private TMDB file supplied only to selected builds.")
+    parser.add_argument("--mpv-bundle", type=Path, help="Directory containing one verified mpv build and its corresponding-source archive.")
     options = parser.parse_args()
-    build(options.output, options.dependency_cache, options.bundled_tmdb)
+    build(options.output, options.dependency_cache, options.bundled_tmdb, options.mpv_bundle)

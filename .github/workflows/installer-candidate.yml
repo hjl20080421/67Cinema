@@ -1,0 +1,81 @@
+name: Verify Windows installer candidate
+
+on:
+  workflow_run:
+    workflows: [Build mpv from pinned source]
+    branches: [release/mpv-source-complete]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mpv_run:
+        description: Successful run of the pinned Windows mpv build
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package-and-test:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      MPV_RUN: ${{ inputs.mpv_run || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the player build result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          if ($env:MPV_RUN -notmatch '^\d+$') { throw 'Expected a GitHub Actions run ID.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:MPV_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or
+              $run.path -ne '.github/workflows/mpv.yml' -or
+              $run.head_branch -ne 'release/mpv-source-complete') {
+            throw 'Expected a successful player source build in this repository.'
+          }
+      - name: Fetch the player and checksums
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.MPV_RUN }}
+          name: archive-x86_64
+          path: mpv-build
+      - name: Fetch matching source
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.MPV_RUN }}
+          name: release-sources
+          path: mpv-build
+      - name: Build the offline ZIP
+        run: python build.py --mpv-bundle mpv-build
+      - name: Verify the bundled player
+        shell: powershell
+        run: .\tests\verify-mpv.ps1 -PlayerArchive mpv-build\67Cinema-mpv-Windows-x64.7z
+      - name: Build and verify the one-click installer
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem dist -Filter '*-Offline-v*.zip' | Select-Object -First 1
+          $setup = .\setup\build-exe.ps1 -ReleaseZip $zip.FullName
+          .\tests\verify-github-release.ps1 -CandidateZip $zip.FullName -CandidateSetup $setup -ExpectPlayerUpgrade
+          .\tests\verify-tmdb.ps1
+          .\tests\verify-updates.ps1
+      - name: Stage the corresponding source and checksum
+        shell: pwsh
+        run: |
+          $source = Copy-Item -LiteralPath 'mpv-build/67Cinema-mpv-corresponding-source.tar.xz' -Destination dist -PassThru
+          $hash = (Get-FileHash -LiteralPath $source.FullName).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath (Join-Path $source.DirectoryName '67Cinema-mpv-corresponding-source-SHA256.txt') -Encoding ascii -Value "$hash  $($source.Name)"
+      - name: Retain the verified release candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-installer-candidate
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0

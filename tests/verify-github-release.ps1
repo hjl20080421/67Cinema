@@ -2,7 +2,8 @@ param(
     [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$PublishedTag,
     [string]$CandidateZip,
     [string]$CandidateSetup,
-    [switch]$ExpectBundledTmdb
+    [switch]$ExpectBundledTmdb,
+    [switch]$ExpectPlayerUpgrade
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,7 +48,7 @@ try {
         try { if ($probe.ExitCode -ne 0) { throw 'The executable installer failed its embedded payload check.' } }
         finally { $probe.Dispose() }
     }
-    & (Join-Path $PSScriptRoot 'verify.ps1') -ReleaseZip $CandidateZip -LegacyZip $legacy -ExpectBundledTmdb:$ExpectBundledTmdb
+    & (Join-Path $PSScriptRoot 'verify.ps1') -ReleaseZip $CandidateZip -LegacyZip $legacy -ExpectBundledTmdb:$ExpectBundledTmdb -ExpectPlayerUpgrade:$ExpectPlayerUpgrade
     'PASS candidate installation and in-place upgrade from the GitHub legacy release.'
 } finally {
     if ([IO.Directory]::Exists($work)) {
