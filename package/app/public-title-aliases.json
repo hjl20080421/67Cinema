@@ -1,0 +1,17 @@
+[
+  {"name":"泰坦尼克号","original":"Titanic","year":"1997","kind":"movie","imdb":"tt0120338","aliases":["鐵達尼號","鐵達尼"]},
+  {"name":"绝命毒师","original":"Breaking Bad","year":"2008","kind":"tv","imdb":"tt0903747","aliases":["絕命毒師","制毒师","超越罪恶"]},
+  {"name":"哪吒之魔童降世","original":"Ne Zha","year":"2019","kind":"movie","imdb":"tt10627720","aliases":["哪吒","哪吒1","哪吒之魔童降世"]},
+  {"name":"哪吒之魔童闹海","original":"Ne Zha 2","year":"2025","kind":"movie","imdb":"tt34956443","aliases":["哪吒","哪吒2","哪吒之魔童鬧海"]},
+  {"name":"流浪地球","original":"The Wandering Earth","year":"2019","kind":"movie","imdb":"tt7605074","aliases":["流浪地球1"]},
+  {"name":"流浪地球2","original":"The Wandering Earth II","year":"2023","kind":"movie","imdb":"tt13539646","aliases":["流浪地球","流浪地球二"]},
+  {"name":"蜘蛛侠","original":"Spider-Man","year":"2002","kind":"movie","imdb":"tt0145487","aliases":["蜘蛛俠","蜘蛛人","蜘蛛侠1"]},
+  {"name":"蜘蛛侠2","original":"Spider-Man 2","year":"2004","kind":"movie","imdb":"tt0316654","aliases":["蜘蛛侠","蜘蛛俠2","蜘蛛人2"]},
+  {"name":"蜘蛛侠3","original":"Spider-Man 3","year":"2007","kind":"movie","imdb":"tt0413300","aliases":["蜘蛛侠","蜘蛛俠3","蜘蛛人3"]},
+  {"name":"蜘蛛侠：英雄无归","original":"Spider-Man: No Way Home","year":"2021","kind":"movie","imdb":"tt10872600","aliases":["蜘蛛侠","蜘蛛俠：不戰無歸","蜘蛛人：無家日"]},
+  {"name":"星际穿越","original":"Interstellar","year":"2014","kind":"movie","imdb":"tt0816692","aliases":["星際穿越","星際效應","星際啟示錄"]},
+  {"name":"盗梦空间","original":"Inception","year":"2010","kind":"movie","imdb":"tt1375666","aliases":["盜夢空間","全面啟動","潛行凶間"]},
+  {"name":"肖申克的救赎","original":"The Shawshank Redemption","year":"1994","kind":"movie","imdb":"tt0111161","aliases":["肖申克的救贖","刺激1995","月黑高飛"]},
+  {"name":"权力的游戏","original":"Game of Thrones","year":"2011","kind":"tv","imdb":"tt0944947","aliases":["權力遊戲","權力的遊戲","冰与火之歌"]},
+  {"name":"老友记","original":"Friends","year":"1994","kind":"tv","imdb":"tt0108778","aliases":["老友記","六人行","六人行老友记"]}
+]

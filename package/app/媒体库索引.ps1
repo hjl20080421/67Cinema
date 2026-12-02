@@ -19,6 +19,7 @@ Read-LibraryIndex -Root $Root -LinkedFolders $LinkedFolders
         $script:libraryIndexJob.Revision = $script:libraryIndexRevision
         $libraryIndexTimer.Start()
     } catch {
+        Add-DesktopDiagnostic 'library.index-error' -ThrottleSeconds 60
         $script:libraryIndexError = Get-UiErrorMessage $_.Exception
         $script:libraryIndexExpires = [datetime]::UtcNow.AddSeconds(5)
     }
@@ -38,7 +39,11 @@ function Initialize-LibraryIndex {
         $script:libraryIndexJob = $null
         $libraryIndexTimer.Stop()
         try { $index = Receive-UiWorker $job | Select-Object -First 1; $errorText = '' }
-        catch { $index = $null; $errorText = Get-UiErrorMessage $_.Exception }
+        catch {
+            $index = $null
+            $errorText = Get-UiErrorMessage $_.Exception
+            Add-DesktopDiagnostic 'library.index-error' -ThrottleSeconds 60
+        }
         if ($job.Revision -eq $script:libraryIndexRevision) {
             if ($index) { $script:libraryIndex = $index }
             $script:libraryIndexError = $errorText

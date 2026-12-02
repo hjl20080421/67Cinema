@@ -2,12 +2,13 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import tarfile
 from urllib.request import urlopen
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parent
@@ -30,11 +31,21 @@ PUBLIC_SETTINGS = {
     "tmdb_api_key", "tmdb_read_token", "tmdb_relay_url", "subdl_api_key",
     "deepseek_api_key", "subhd_cookie", "aria2_rpc_secret",
 }
+TEXT_EXTENSIONS = {".ps1", ".psm1", ".xaml", ".json", ".py", ".cs", ".lua", ".conf", ".md", ".txt", ".cmd"}
 
 
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def zip_entry(name):
+    # Fixed ZIP metadata and stored bytes keep packaging independent of OS and zlib.
+    info = ZipInfo("67Cinema-Windows/" + name, (1980, 1, 1, 0, 0, 0))
+    info.create_system = 0
+    info.external_attr = 0x20
+    info.compress_type = ZIP_STORED
+    return info
 
 
 def prepare_tools(cache, verified_mpv=None):
@@ -112,7 +123,9 @@ def package_files(tools, verified_mpv):
         yield path, f"dependencies/{name}"
 
 
-def build(output, cache, bundled_tmdb=None, mpv_bundle=None):
+def build(output, cache, bundled_tmdb=None, mpv_bundle=None, source_revision=None):
+    if source_revision and not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+        raise ValueError("Source revision must be a 40-character Git commit ID.")
     config = json.loads((PACKAGE / "app" / "config.example.json").read_text(encoding="utf-8-sig"))
     if any(config.get(name) for name in PUBLIC_SETTINGS) or "use_packaged_tmdb" in config:
         raise ValueError("Example settings contain personal or bundled credentials.")
@@ -128,10 +141,10 @@ def build(output, cache, bundled_tmdb=None, mpv_bundle=None):
     temporary = target.with_suffix(".tmp")
     try:
         with ZipFile(temporary, "w") as archive:
+            payload_hashes = {}
             for path, name in package_files(tools, verified_mpv):
-                info = ZipInfo("67Cinema-Windows/" + name)
-                info.compress_type = ZIP_STORED if name.startswith("dependencies/") else ZIP_DEFLATED
-                if path.suffix.lower() in {".ps1", ".xaml", ".json", ".py", ".cs", ".lua", ".conf", ".md", ".txt", ".cmd"}:
+                info = zip_entry(name)
+                if path.suffix.lower() in TEXT_EXTENSIONS:
                     contents = path.read_bytes().replace(b"\r\n", b"\n")
                     if verified_mpv and name == "Install-67CinemaFiles.ps1":
                         old_hash = TOOLS["mpv.7z"][1].upper().encode("ascii")
@@ -143,14 +156,18 @@ def build(output, cache, bundled_tmdb=None, mpv_bundle=None):
                     if path.suffix.lower() == ".cmd":
                         contents = contents.replace(b"\n", b"\r\n")
                     archive.writestr(info, contents)
+                    if name.startswith("app/"):
+                        payload_hashes[name[4:]] = hashlib.sha256(contents).hexdigest()
                 else:
                     with path.open("rb") as source, archive.open(info, "w") as destination:
                         shutil.copyfileobj(source, destination)
+                    if name.startswith("app/"):
+                        payload_hashes[name[4:]] = digest(path)
             if verified_mpv:
                 binary, info, sources = verified_mpv
                 notices = (PACKAGE / "第三方组件.txt").read_text(encoding="utf-8-sig")
                 other_notices = notices[notices.index("aria2 1.37.0"):]
-                archive.writestr("67Cinema-Windows/第三方组件.txt", (
+                archive.writestr(zip_entry("第三方组件.txt"), (
                     "67影院 · 第三方组件\n\n"
                     "mpv 由 67影院公开构建流程从固定源码构建，作为独立程序运行。\n"
                     "播放器及依赖的许可证位于安装后的 tools/mpv/licenses。\n"
@@ -160,16 +177,43 @@ def build(output, cache, bundled_tmdb=None, mpv_bundle=None):
                     + info.read_text(encoding="utf-8") + "\n" + other_notices
                 ))
             if bundled_tmdb:
-                archive.writestr("67Cinema-Windows/app/tmdb-access.bin", bundled_tmdb.read_bytes())
+                key_bytes = bundled_tmdb.read_bytes()
+                archive.writestr(zip_entry("app/tmdb-access.bin"), key_bytes)
+                payload_hashes["tmdb-access.bin"] = hashlib.sha256(key_bytes).hexdigest()
+            archive.writestr(zip_entry("AppPayload-SHA256.json"), json.dumps(payload_hashes, sort_keys=True) + "\n")
         with ZipFile(temporary) as archive:
             if archive.testzip():
                 raise ValueError("Invalid ZIP")
+            contents = {}
+            for entry in archive.infolist():
+                with archive.open(entry) as member:
+                    contents[entry.filename] = hashlib.file_digest(member, "sha256").hexdigest()
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
     hashes = output / f"{target.stem}-SHA256.txt"
-    hashes.write_text(f"{digest(target)}  {target.name}\n", encoding="ascii")
+    archive_hash = digest(target)
+    hashes.write_text(f"{archive_hash}  {target.name}\n", encoding="ascii", newline="\n")
+    manifest = {
+        "schema": 1,
+        "source_revision": source_revision,
+        "archive": target.name,
+        "sha256": archive_hash,
+        "entries": contents,
+    }
+    if verified_mpv:
+        binary, build_info, sources = verified_mpv
+        manifest["player_build"] = {
+            "binary_sha256": digest(binary),
+            "build_info_sha256": digest(build_info),
+            "source_archive": sources.name,
+            "source_sha256": digest(sources),
+        }
+    (output / f"{target.stem}-BuildManifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
     print(target)
+    return target
 
 
 if __name__ == "__main__":
@@ -178,5 +222,6 @@ if __name__ == "__main__":
     parser.add_argument("--dependency-cache", type=Path, default=PACKAGE / "dependencies")
     parser.add_argument("--bundled-tmdb", type=Path, help="Private TMDB file supplied only to selected builds.")
     parser.add_argument("--mpv-bundle", type=Path, help="Directory containing one verified mpv build and its corresponding-source archive.")
+    parser.add_argument("--source-revision", default=os.environ.get("GITHUB_SHA"), help="Git commit for the build manifest.")
     options = parser.parse_args()
-    build(options.output, options.dependency_cache, options.bundled_tmdb, options.mpv_bundle)
+    build(options.output, options.dependency_cache, options.bundled_tmdb, options.mpv_bundle, options.source_revision)

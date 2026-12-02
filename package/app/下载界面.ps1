@@ -355,6 +355,7 @@ function Apply-DownloadSnapshot {
 
     $script:rpcOk = $Snapshot.Status -eq 'ok'
     $script:ariaIdle = $Snapshot.Status -eq 'idle'
+    if ($Snapshot.Status -eq 'error') { Add-DesktopDiagnostic 'download.connection-error' -ThrottleSeconds 60 }
     $script:nextIdlePoll = if ($script:ariaIdle) { [datetime]::UtcNow.AddSeconds(3) } else { [datetime]::MinValue }
     $script:lastErr = [string]$Snapshot.Message
     if ($null -ne $Snapshot.PipelineRunning) { $script:pipelineRunning = $Snapshot.PipelineRunning }
@@ -730,6 +731,7 @@ function Check-DownloadJob {
         }
         Refresh-Ui -Fresh
     } catch {
+        Add-DesktopDiagnostic 'download.action-error' -ThrottleSeconds 20
         $message = Get-UiText $(if ($job.Retry) { '重试下载失败：' } else { '加入下载失败：' })
         Set-UiNotice ($message + (Get-UiText (Get-UiErrorMessage $_.Exception))) 'danger'
     }

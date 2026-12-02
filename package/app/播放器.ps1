@@ -179,6 +179,7 @@ function Start-Play {
         if ($bilingual.Exists -and $bilingual.Length -gt 0) { $defaultSubtitle = $bilingual.FullName }
     }
     if (-not $MpvExe) {
+        Add-DesktopDiagnostic 'player.start-error' -ThrottleSeconds 20
         $ui.FooterNote.Foreground = $brushes.danger
         $ui.FooterNote.Text = (Get-UiText '找不到 mpv：') + $MpvExe
         return

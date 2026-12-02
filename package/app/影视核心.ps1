@@ -3,6 +3,7 @@ Import-Module (Join-Path $MediaCoreDir 'SettingsStore.psm1') -Scope Local
 Import-Module (Join-Path $MediaCoreDir 'MediaLibrary.psm1') -Scope Local
 Import-Module (Join-Path $MediaCoreDir 'FilePaths.psm1') -Scope Local
 Import-Module (Join-Path $MediaCoreDir 'DownloadService.psm1') -Scope Local
+Import-Module (Join-Path $MediaCoreDir 'TitleCatalog.psm1') -Scope Local
 
 $ConfigPath = Join-Path $MediaCoreDir 'config.json'
 $VideoExt = @(Get-VideoExtensions)
@@ -107,14 +108,17 @@ function Invoke-CatalogRequest {
         $handler = [Net.Http.HttpClientHandler]::new()
         $handler.UseProxy = $useSystemProxy
         if ($useSystemProxy) { $handler.Proxy = $proxy }
-        if ($Image -or $uri.Host -eq 'api.themoviedb.org' -or $uri.AbsolutePath -like '/3/*') { $handler.AllowAutoRedirect = $false }
+        if ($Image -or $uri.Host -in @('api.themoviedb.org','www.wikidata.org') -or
+            $uri.AbsolutePath -like '/3/*' -or ($Headers -and $Headers.ContainsKey('Authorization'))) { $handler.AllowAutoRedirect = $false }
         $client = [Net.Http.HttpClient]::new($handler)
-        if ($Image) { $client.MaxResponseContentBufferSize = 2MB }
+        $client.MaxResponseContentBufferSize = if ($Image) { 2MB } else { 4MB }
         $client.Timeout = [timespan]::FromSeconds($(if ($useSystemProxy) { [Math]::Min($Timeout, 4) } else { $Timeout }))
         $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $uri)
         $response = $null
         try {
-            [void]$request.Headers.TryAddWithoutValidation('User-Agent', 'Mozilla/5.0')
+            if (-not $Headers -or -not $Headers.ContainsKey('User-Agent')) {
+                [void]$request.Headers.TryAddWithoutValidation('User-Agent', 'Mozilla/5.0')
+            }
             foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) }
             try {
                 $response = $client.SendAsync($request).GetAwaiter().GetResult()
@@ -357,84 +361,78 @@ function Search-Movie {
     Search-MediaCatalog -Query $Query -Cfg $Cfg -Type movie
 }
 
-function ConvertTo-TitleKey {
-    param([string]$Text)
-    return ($Text.Normalize([Text.NormalizationForm]::FormKD).ToLowerInvariant() -replace '[^\p{L}\p{N}]', '')
-}
-
-function Sort-MediaMatches {
-    param([object[]]$Items, [string]$Query, [string]$Title, [string]$Year)
-
-    $queryKey = ConvertTo-TitleKey $Query
-    $titleKey = ConvertTo-TitleKey $Title
-    $ranked = @(foreach ($entry in $Items) {
-        $names = @((ConvertTo-TitleKey $entry.Name), (ConvertTo-TitleKey $entry.Original)) | Where-Object { $_ }
-        $yearMatch = [bool]($Year -and "$($entry.Year)" -match ('^' + $Year + '(?!\d)'))
-        $rank = 0
-        if ($queryKey -and $names -contains $queryKey) { $rank = 4 }
-        elseif ($titleKey -and $names -contains $titleKey) { $rank = if ($yearMatch) { 4 } else { 3 } }
-        elseif ($titleKey) {
-            foreach ($name in $names) {
-                if ($name.StartsWith($titleKey, [StringComparison]::Ordinal)) { $rank = 2; break }
-                if ($name.Contains($titleKey)) { $rank = 1 }
-            }
-        }
-        [pscustomobject]@{ Item = $entry; Rank = $rank; YearMatch = $yearMatch }
-    })
-    $ranked | Sort-Object -Property @{ Expression = { $_.Rank }; Descending = $true },
-        @{ Expression = { $_.YearMatch }; Descending = $true },
-        @{ Expression = { $_.Item.Votes }; Descending = $true },
-        @{ Expression = { $_.Item.Popularity }; Descending = $true },
-        @{ Expression = { $_.Item.Kind -eq 'movie' }; Descending = $true } | ForEach-Object Item
-}
-
 function Search-Media {
     param([string]$Query, $Cfg, [switch]$CheckAnime, [switch]$RequireTmdb)
 
-    $title = $Query.Trim()
-    $year = ''
-    if ($title -match '^(.+?)(?:\s+((?:18|19|20)\d{2})|\s*[(（]((?:18|19|20)\d{2})[)）])$') {
-        $title = $Matches[1].Trim()
-        $year = if ($Matches[2]) { $Matches[2] } else { $Matches[3] }
-    }
+    $parts = Split-CatalogQuery $Query
     $items = @()
     $failed = $false
     foreach ($kind in 'movie', 'tv') {
         try {
-            $items += @(Search-MediaCatalog -Query $title -Cfg $Cfg -Type $kind -CheckAnime:($kind -eq 'tv' -and $CheckAnime) -RequireTmdb:$RequireTmdb)
+            $items += @(Search-MediaCatalog -Query $parts.Title -Cfg $Cfg -Type $kind -CheckAnime:($kind -eq 'tv' -and $CheckAnime) -RequireTmdb:$RequireTmdb)
         } catch {
             if ($RequireTmdb) { throw }
             $failed = $true
         }
     }
     if (-not $items.Count -and $failed) { throw '片名搜索服务暂时无法访问，请稍后重试' }
-    Sort-MediaMatches -Items $items -Query $Query -Title $title -Year $year
+    Get-RankedMediaMatches -Items $items -Query $Query -Title $parts.Title -Year $parts.Year
+}
+
+function Search-PublicCinemaMedia {
+    param([string]$Query, [switch]$CheckAnime)
+
+    $parts = Split-CatalogQuery $Query
+    if (-not $parts.HasHan) {
+        return @(Search-Media -Query $Query -Cfg @{} -CheckAnime:$CheckAnime)
+    }
+    try {
+        $matches = @(Find-BundledTitles -Query $Query -Title $parts.Title -Year $parts.Year)
+        if ($matches.Count) { return $matches }
+    } catch {
+        Write-Verbose 'Bundled title index unavailable; continue with public providers.'
+    }
+    try {
+        $items = @(Find-WikidataTitles -Title $parts.Title -Request ${function:Invoke-Json})
+        $matches = @(Get-RankedMediaMatches -Items $items -Query $Query -Title $parts.Title -Year $parts.Year -RelevantOnly)
+        if ($matches.Count) { return $matches }
+    } catch {
+        Write-Verbose 'Wikidata unavailable; continue with the Cinemeta catalog.'
+    }
+    $items = @(Search-Media -Query $Query -Cfg @{} -CheckAnime:$CheckAnime)
+    Get-RankedMediaMatches -Items $items -Query $Query -Title $parts.Title -Year $parts.Year -RelevantOnly
 }
 
 function Search-CinemaMedia {
-    param([string]$Query, $Cfg, [switch]$CheckAnime, [ref]$CredentialIssue)
+    param([string]$Query, $Cfg, [switch]$CheckAnime, [ref]$CredentialIssue, [ref]$FallbackReason)
 
     $primary = Get-TmdbAuth -Cfg $Cfg
     $cooldownKey = $primary.BaseUrl + '|429'
     $until = $script:catalogRoutes[$cooldownKey]
     $bundledIssue = $primary.CredentialSource -eq 'bundled' -and $script:catalogRoutes['tmdb|bundled-rejected']
     if ($bundledIssue -and $CredentialIssue) { $CredentialIssue.Value = 'bundled' }
+    if ($FallbackReason -and $primary.Enabled) {
+        if ($bundledIssue) { $FallbackReason.Value = 'credential' }
+        elseif ($until -and [datetime]::UtcNow -lt $until) { $FallbackReason.Value = 'limit' }
+    }
     if ($primary.Enabled -and -not $bundledIssue -and (!$until -or [datetime]::UtcNow -ge $until)) {
         try { return @(Search-Media -Query $Query -Cfg $Cfg -CheckAnime:$CheckAnime -RequireTmdb) }
         catch {
             $failure = $_.Exception.GetBaseException()
             $status = $failure.Data['HttpStatusCode']
             if ($status -eq 429) {
+                if ($FallbackReason) { $FallbackReason.Value = 'limit' }
                 $retryUntil = $failure.Data['RetryUntil']
                 if (-not $retryUntil -or $retryUntil -le [datetime]::UtcNow) { $retryUntil = [datetime]::UtcNow.AddSeconds(30) }
                 $script:catalogRoutes[$cooldownKey] = $retryUntil
             } elseif ($status -in @(401, 403) -and $primary.CredentialSource -in @('local', 'bundled')) {
+                if ($FallbackReason) { $FallbackReason.Value = 'credential' }
                 if ($CredentialIssue) { $CredentialIssue.Value = $primary.CredentialSource }
                 if ($primary.CredentialSource -eq 'bundled') { $script:catalogRoutes['tmdb|bundled-rejected'] = $true }
-            } else { throw }
+            } elseif ($FallbackReason) { $FallbackReason.Value = 'network' }
         }
     }
-    Search-Media -Query $Query -Cfg @{} -CheckAnime:$CheckAnime
+    Search-PublicCinemaMedia -Query $Query -CheckAnime:$CheckAnime
 }
 
 function Resolve-MovieImdbId {

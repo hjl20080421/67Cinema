@@ -2,7 +2,7 @@
     @{
         Stage = 'idle'; Query = ''; Show = $null; ImdbId = $null; Category = 'all'; LookupKind = 'shows'
         Seasons = @(); Season = 0; Streams = @(); Message = ''; Kind = 'tv'; Resolution = 'all'
-        Results = @(); CredentialIssue = ''; Worker = $null; QueuedQuery = $null
+        Results = @(); CredentialIssue = ''; FallbackReason = ''; Worker = $null; QueuedQuery = $null
         Cache = [ordered]@{}
         Routes = [hashtable]::Synchronized(@{})
         Languages = [hashtable]::Synchronized(@{})
@@ -34,6 +34,7 @@ function Request-SearchQuery {
     $Session.Kind = 'tv'
     $Session.Results = @()
     $Session.CredentialIssue = ''
+    $Session.FallbackReason = ''
     return 'start'
 }
 

@@ -32,6 +32,7 @@ function Get-PlaybackProgressEntries {
 
 function Write-PlaybackProgressError {
     param([Exception]$Failure)
+    Add-DesktopDiagnostic 'player.progress-error' -ThrottleSeconds 60
     Append-Log ($(if ($script:uiLanguage -eq 'en') { "`r`nCould not save playback progress: " } else { "`r`n保存播放进度失败：" }) + $Failure.Message + "`r`n")
 }
 

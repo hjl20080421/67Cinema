@@ -75,6 +75,11 @@ jobs:
           path: mpv-build
       - name: Build the offline ZIP
         run: python build.py --mpv-bundle mpv-build
+      - name: Reproduce the offline ZIP and verify player source hashes
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist -Filter '*-Offline-v*.zip' | Select-Object -First 1
+          python tests/verify-reproducible.py $zip.FullName --mpv-bundle mpv-build
       - name: Verify the bundled player
         shell: powershell
         run: .\tests\verify-mpv.ps1 -PlayerArchive mpv-build\67Cinema-mpv-Windows-x64.7z
@@ -157,3 +162,59 @@ jobs:
           path: signed/*
           if-no-files-found: error
           compression-level: 0
+
+  reproduce-on-linux:
+    needs: package-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MPV_RUN: ${{ inputs.mpv_run || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-installer-candidate
+          path: windows-build
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.MPV_RUN }}
+          name: archive-x86_64
+          path: mpv-build
+      - name: Match the Windows ZIP and build manifest byte-for-byte
+        run: |
+          cp windows-build/67Cinema-mpv-corresponding-source.tar.xz mpv-build/
+          python build.py --mpv-bundle mpv-build --output linux-build
+          for file in linux-build/*; do
+            cmp "$file" "windows-build/${file##*/}"
+          done
+
+  attest-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: reproduce-on-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-installer-candidate
+          path: candidate
+      - name: Attest the tested ZIP, installer, and player source
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            candidate/*-Offline-v*.zip
+            candidate/*-BuildManifest.json
+            candidate/*-UNSIGNED.exe
+            candidate/67Cinema-mpv-corresponding-source.tar.xz
+      - name: Verify the ZIP build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify candidate/*-Offline-v*.zip --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main

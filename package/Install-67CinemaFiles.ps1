@@ -208,20 +208,39 @@ try {
     }
 
     Write-Progress -Activity '67 Cinema Setup' -Status '正在准备 67影院文件 / Preparing application files' -PercentComplete 80
-    $modules = @('SettingsStore.psm1','FilePaths.psm1','MediaLibrary.psm1','DownloadService.psm1','PlaybackHistory.psm1','SearchSession.psm1')
-    foreach ($module in $modules) {
-        if (-not [IO.File]::Exists((Join-Path $payload $module))) {
-            throw "安装包缺少程序模块。 / Missing application module: $module"
+    $required = @('SettingsStore.psm1','FilePaths.psm1','MediaLibrary.psm1','DownloadService.psm1','PlaybackHistory.psm1',
+        'SearchSession.psm1','TitleCatalog.psm1','public-title-aliases.json')
+    foreach ($name in $required) {
+        if (-not [IO.File]::Exists((Join-Path $payload $name))) {
+            throw "安装包缺少程序模块或数据。 / Missing application module: $name"
         }
     }
-    foreach ($file in (Get-ChildItem -LiteralPath $payload -File)) {
+    $manifestFile = [IO.FileInfo]::new((Join-Path $PSScriptRoot 'AppPayload-SHA256.json'))
+    if (-not $manifestFile.Exists -or $manifestFile.Length -gt 64KB -or
+        ($manifestFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw '安装包校验清单缺失或损坏。 / Invalid application checksum manifest.'
+    }
+    $manifest = [IO.File]::ReadAllText($manifestFile.FullName, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+    $files = @(Get-ChildItem -LiteralPath $payload -Force -File)
+    if ($manifest -isnot [pscustomobject] -or @($manifest.PSObject.Properties).Count -ne $files.Count) {
+        throw '安装包程序文件不完整。 / Application payload does not match its manifest.'
+    }
+    foreach ($file in $files) {
         $cancellation.ThrowIfCancellationRequested()
         if ($file.Extension -notin @('.ps1','.py','.xaml','.lua','.cs','.conf','.cmd','.mp4','.ico','.png','.txt') -and
-            $file.Name -notin $modules -and
+            $file.Name -notin $required -and
             $file.Name -notin @('config.example.json','desktop-en.json','tmdb-access.bin')) {
             throw "安装包包含非程序文件。 / Unexpected payload file: $($file.Name)"
         }
-        [IO.File]::Copy($file.FullName, (Join-Path $stagedApp $file.Name))
+        $hash = $manifest.PSObject.Properties[$file.Name].Value
+        if ($hash -cnotmatch '^[0-9a-f]{64}$' -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "安装包校验清单无效。 / Invalid application checksum entry: $($file.Name)"
+        }
+        $destinationFile = Join-Path $stagedApp $file.Name
+        [IO.File]::Copy($file.FullName, $destinationFile)
+        if ((Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash -ne $hash) {
+            throw "程序文件校验失败。请重新下载并解压安装包。 / Application checksum mismatch: $($file.Name)"
+        }
     }
     if ($Upgrade) {
         Start-InstallationCommit

@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $root 'package\app'
-$modules = 'SettingsStore', 'FilePaths', 'MediaLibrary', 'DownloadService', 'PlaybackHistory', 'SearchSession'
+$modules = 'SettingsStore', 'FilePaths', 'MediaLibrary', 'DownloadService', 'PlaybackHistory', 'SearchSession', 'TitleCatalog'
 $appManifest = [IO.File]::ReadAllLines((Join-Path $root 'package\app-files.txt'), [Text.Encoding]::UTF8)
 foreach ($name in $modules) {
     $file = "$name.psm1"
@@ -18,7 +18,11 @@ foreach ($name in $modules) {
     if ($ambient.Count) { throw "$file depends on shared desktop state." }
     Import-Module $path -Scope Local
 }
-'PASS six packaged modules load without shared desktop state'
+'PASS seven packaged modules load without shared desktop state'
+if ((Get-Command Get-EpisodeFolderSeason -ErrorAction Stop).ModuleName -ne 'MediaLibrary') {
+    throw 'The season folder classifier must be available to the library view.'
+}
+'PASS the library view can access the exported season folder classifier'
 
 function Assert-Architecture {
     param([bool]$Condition, [string]$Label)

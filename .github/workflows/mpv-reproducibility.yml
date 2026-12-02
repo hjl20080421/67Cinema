@@ -1,0 +1,87 @@
+name: Compare independent mpv builds
+
+on:
+  workflow_run:
+    workflows: [Build mpv from pinned source]
+    branches: [verify/mpv-rebuild-46818333666]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      rebuild_run:
+        description: Successful independent build from the reference commit
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      REFERENCE_RUN: '46818333666'
+      REBUILD_RUN: ${{ inputs.rebuild_run || github.event.workflow_run.id }}
+    steps:
+      - name: Verify both runs used the same player recipe commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:REBUILD_RUN -notmatch '^\d+$' -or $env:REBUILD_RUN -eq $env:REFERENCE_RUN) {
+            throw 'Choose a different mpv build run.'
+          }
+          $reference = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:REFERENCE_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rebuild = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:REBUILD_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($run in @($reference, $rebuild)) {
+            if ($run.conclusion -ne 'success' -or $run.path -ne '.github/workflows/mpv.yml') {
+              throw 'Expected a successful mpv source build in this repository.'
+            }
+          }
+          if ($reference.head_sha -ne $rebuild.head_sha) { throw 'The player recipe commits differ.' }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.REFERENCE_RUN }}
+          name: archive-x86_64
+          path: reference
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.REBUILD_RUN }}
+          name: archive-x86_64
+          path: rebuild
+      - name: Compare dependency records and executable bytes
+        shell: pwsh
+        run: |
+          $archives = @{}
+          $rows = @{}
+          foreach ($build in 'reference','rebuild') {
+            $file = Join-Path $build '67Cinema-mpv-Windows-x64.7z'
+            $expected = (Get-Content "$file.sha256" -Raw).Trim().Split(' ')[0]
+            if ((Get-FileHash -LiteralPath $file).Hash -ne $expected) { throw "Invalid checksum for $build" }
+            $destination = Join-Path $build 'binary'
+            New-Item -ItemType Directory -Path $destination | Out-Null
+            tar.exe -xf $file -C $destination mpv.exe mpv.com
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $archives[$build] = $destination
+            $info = @(Get-Content (Join-Path $build 'BUILDINFO-x86_64.txt'))
+            $index = [Array]::IndexOf($info, 'Libraries (package, repository or archive, commit or SHA-256):')
+            if ($index -lt 0) { throw 'The player build is missing its dependency records.' }
+            $rows[$build] = $info | Select-Object -Skip ($index + 1) | Where-Object { $_ } | Sort-Object
+          }
+          if (Compare-Object $rows.reference $rows.rebuild) { throw 'The recorded player dependencies differ.' }
+          $different = @()
+          foreach ($name in 'mpv.exe','mpv.com') {
+            $original = (Get-FileHash (Join-Path $archives.reference $name)).Hash
+            $recreated = (Get-FileHash (Join-Path $archives.rebuild $name)).Hash
+            Write-Output "$name original $original"
+            Write-Output "$name rebuilt  $recreated"
+            if ($original -ne $recreated) { $different += $name }
+          }
+          if ($different) { throw "Non-reproducible player files: $($different -join ', ')" }
+          'PASS identical mpv.exe and mpv.com from independent runs.'

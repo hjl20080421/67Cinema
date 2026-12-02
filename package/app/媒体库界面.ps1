@@ -144,14 +144,18 @@ function New-LibraryCard {
 
     $stack = [Windows.Controls.StackPanel]::new()
     $heading = [Windows.Controls.DockPanel]::new()
-    $poster = if ($Show.Linked) {
-        $icon = [Windows.Controls.Border]::new()
-        $icon.Width = 46; $icon.Height = 52; $icon.Margin = '0,0,12,0'
-        $icon.Background = $brushes.track
-        $icon.CornerRadius = '8'
-        $icon.Child = New-UiGlyph 'Library' $brushes.accent 20
-        $icon
-    } else { New-LibraryPoster -Show $Show -VideoBaseName $Episodes[0].File.BaseName }
+    $poster = $null
+    if (-not $Show.Linked) {
+        try { $poster = New-LibraryPoster -Show $Show -VideoBaseName $Episodes[0].File.BaseName }
+        catch { Add-DesktopDiagnostic 'library.poster-error' -ThrottleSeconds 60 }
+    }
+    if (-not $poster) {
+        $poster = [Windows.Controls.Border]::new()
+        $poster.Width = 46; $poster.Height = 52; $poster.Margin = '0,0,12,0'
+        $poster.Background = $brushes.track
+        $poster.CornerRadius = '8'
+        $poster.Child = New-UiGlyph 'Library' $brushes.accent 20
+    }
     [Windows.Controls.DockPanel]::SetDock($poster, 'Left')
     [void]$heading.Children.Add($poster)
 

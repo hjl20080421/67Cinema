@@ -33,6 +33,7 @@ function Start-ImportTask {
         }
     } catch {
         $script:imported[$Gid] = 'failed'
+        Add-DesktopDiagnostic 'library.import-error' -ThrottleSeconds 60
         Set-UiNotice ((Get-UiText '启动入库失败：') + $_.Exception.Message) 'danger'
     }
 }
@@ -133,6 +134,7 @@ function Start-SubTask {
         if (-not $FromPlayer) { Show-Log (Get-UiText '字幕设置') }
         Set-UiNotice (Get-UiText '正在匹配字幕…（点「日志」看进度）') 'accent'
     } catch {
+        Add-DesktopDiagnostic 'subtitle.job-error' -ThrottleSeconds 30
         Save-SubtitleFileResults -FallbackPaths $VideoPaths -FallbackReason '字幕任务启动失败，请查看日志'
         Append-Log ($_.Exception.Message + "`r`n")
         Set-UiNotice ((Get-UiText '启动字幕任务失败：') + $_.Exception.Message) 'danger'
@@ -152,6 +154,7 @@ function Check-SubTask {
     $script:subt = $null
     Close-LoggedScript $job
     $subtitle = Get-SubtitleTaskResult $text
+    if ($code -ne 0) { Add-DesktopDiagnostic 'subtitle.job-error' -ThrottleSeconds 30 }
     $reason = if ($code -eq 0 -and $subtitle.Status -eq 'complete') { '' } else { Get-SubtitleMissingReason $errorText }
     Save-SubtitleFileResults -Text $text -FallbackPaths $job.VideoPaths -FallbackReason $reason
     if ($script:currentTab -eq 'lib') { Render-Library }

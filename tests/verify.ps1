@@ -98,6 +98,21 @@ try {
 Assert-NoIncompleteInstall $paths
 'PASS a missing module is detected before replacing app files.'
 
+$paths = New-InstallPaths 'damaged application'
+$damagedFile = Join-Path $package 'app\version.txt'
+$savedVersion = [IO.File]::ReadAllBytes($damagedFile)
+[IO.File]::AppendAllText($damagedFile, 'damage fixture')
+try {
+    & $worker @paths
+    throw 'Installer accepted a damaged application file'
+} catch {
+    if ($_.Exception.Message -notlike '*Application checksum mismatch: version.txt') { throw }
+} finally {
+    [IO.File]::WriteAllBytes($damagedFile, $savedVersion)
+}
+Assert-NoIncompleteInstall $paths
+'PASS a damaged program file fails checksum verification before installation.'
+
 $paths = New-InstallPaths 'first install'
 & $worker @paths
 $entry = '看片神器.ps1'

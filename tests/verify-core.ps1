@@ -143,6 +143,12 @@ try {
     Add-DesktopDiagnostic 'app.open'
     $report = [IO.File]::ReadAllText($log) | ConvertFrom-Json
     Assert-Check ($report.events.Count -eq 1 -and $report.events[0].event -eq 'app.open') 'Damaged diagnostics recover on the next event'
+    Add-DesktopDiagnostic 'download.connection-error' -ThrottleSeconds 60
+    Initialize-DesktopDiagnostics -Path $log
+    Add-DesktopDiagnostic 'download.connection-error' -ThrottleSeconds 60
+    Add-DesktopDiagnostic 'library.poster-error' -ThrottleSeconds 60
+    $report = [IO.File]::ReadAllText($log) | ConvertFrom-Json
+    Assert-Check (($report.events.event -join ',') -ceq 'app.open,download.connection-error,library.poster-error') 'Repeated failures are throttled across restarts without hiding other failures'
     Initialize-DesktopDiagnostics -Path $newDownloads
     Add-DesktopDiagnostic 'app.open'
     Export-DesktopDiagnostics -Path $snapshot

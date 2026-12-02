@@ -24,6 +24,11 @@ jobs:
         run: .\tests\verify-architecture.ps1
       - name: Build offline ZIP
         run: python build.py
+      - name: Reproduce the offline ZIP
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist -Filter '*-Offline-v*.zip' | Select-Object -First 1
+          python tests/verify-reproducible.py $zip.FullName
       - name: Verify clean install, upgrade and app startup
         shell: powershell
         run: .\tests\verify.ps1
@@ -53,5 +58,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-candidate-checksums
-          path: dist/*-SHA256.txt
+          path: |
+            dist/*-SHA256.txt
+            dist/*-BuildManifest.json
           if-no-files-found: error

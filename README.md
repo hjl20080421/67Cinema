@@ -50,8 +50,13 @@ Windows 主入口负责组装窗口、切换页面和协调退出。搜索、下
 | `MediaLibrary.psm1` | 用显式指定的目录扫描媒体库、按季索引、合并手动链接的文件夹 |
 | `PlaybackHistory.psm1` | 按记录文件读写续播状态，写入失败时恢复旧状态 |
 | `SearchSession.psm1` | 管理一次搜索会话的结果、返回路径、排队与缓存 |
+| `TitleCatalog.psm1` | 解析中文片名与年份，匹配别名并筛选公共目录结果 |
 
 可运行 `tests/verify-architecture.ps1` 验证模块可独立加载，并核对两份配置、媒体索引、续播历史和搜索会话的隔离。GitHub Actions 会在构建 Windows 安装包前运行这项检查。
+
+无 TMDB 凭据时，常用中文片名可从随包提供的中英文别名表匹配。其他中文片名会尝试 Wikidata 与 Cinemeta，覆盖范围取决于公共目录。加入年份可优先显示对应版本。别名表只收录片名、年份、类型和 IMDb 标识，综合了 Wikidata 的公开数据。
+
+每份 ZIP 随附 SHA-256 和 `BuildManifest.json`。清单列出打包提交、每个 ZIP 成员的哈希，以及随包播放器的二进制、对应源码和构建信息哈希。候选流程会在 Windows 和 Linux 分别打包并核对 ZIP。这项检查使用同一份播放器二进制，播放器能否从源码重编译出相同字节需要另外核对。主分支候选的 GitHub 构建证明可用 `gh attestation verify <文件> --repo hjl20080421/67Cinema` 验证。Windows 受信任签名另见代码签名政策。
 
 67影院 自有源码和文档采用 [MIT 许可证](LICENSE)。第三方组件遵循各自的许可证。构建和签名见 [mpv 构建](vendor/mpv/README.md) 和 [Code signing policy / 代码签名政策](CODE_SIGNING.md)。
 

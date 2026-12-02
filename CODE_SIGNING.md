@@ -21,4 +21,4 @@
 
 播放进度、观影统计、下载会话和用户配置保存在本机。使用在线搜索或识别片名时，片名会发给所用的目录服务。在线字幕查询会连接字幕服务。配置 SubHD Cookie 后，程序只在访问 SubHD 下载字幕时使用它。查找片源或启动下载时会连接所用目录或下载来源。检查更新时会向 GitHub 查询发行版。离线安装和播放本地媒体可以在断网时使用。
 
-有关外部服务的数据处理方式，请查看 [TMDB 隐私政策](https://www.themoviedb.org/privacy-policy)、[SubHD](https://subhd.tv/) 和 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
+有关外部服务的数据处理方式，请查看 [TMDB 隐私政策](https://www.themoviedb.org/privacy-policy)、[Wikimedia 隐私政策](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy)、[SubHD](https://subhd.tv/) 和 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。

@@ -3,9 +3,14 @@ $script:desktopVersion = [version]([IO.File]::ReadAllText((Join-Path $PSScriptRo
 $script:diagnosticEvents = [Collections.Generic.Queue[object]]::new()
 $script:diagnosticPath = $null
 $script:diagnosticLimit = 100
+$script:lastDiagnosticTime = @{}
 $script:diagnosticKinds = @(
     'app.open', 'config.error', 'ui.error', 'search.error', 'update.available',
-    'update.current', 'update.error', 'tmdb.saved', 'tmdb.rejected'
+    'update.current', 'update.error', 'tmdb.saved', 'tmdb.rejected',
+    'search.tmdb-credential', 'search.tmdb-limited', 'search.tmdb-network',
+    'library.index-error', 'library.poster-error', 'library.import-error',
+    'download.connection-error', 'download.action-error', 'subtitle.job-error',
+    'player.start-error', 'player.progress-error'
 )
 
 function Compare-DesktopRelease {
@@ -147,6 +152,7 @@ function Initialize-DesktopDiagnostics {
 
     $script:diagnosticPath = $Path
     $script:diagnosticEvents.Clear()
+    $script:lastDiagnosticTime.Clear()
     try {
         $file = [IO.FileInfo]::new($Path)
         if (-not $file.Exists -or $file.Length -gt 64KB) { return }
@@ -171,6 +177,7 @@ function Add-DesktopDiagnosticEvent {
     param([string]$Event, [datetime]$Time)
 
     if ($script:diagnosticEvents.Count -ge $script:diagnosticLimit) { [void]$script:diagnosticEvents.Dequeue() }
+    $script:lastDiagnosticTime[$Event] = $Time.ToUniversalTime()
     $script:diagnosticEvents.Enqueue([pscustomobject]@{
         time_utc = $Time.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
         event = $Event
@@ -178,10 +185,14 @@ function Add-DesktopDiagnosticEvent {
 }
 
 function Add-DesktopDiagnostic {
-    param([string]$Event)
+    param([string]$Event, [ValidateRange(0, 3600)][int]$ThrottleSeconds = 0)
 
     if ($Event -cnotin $script:diagnosticKinds) { throw 'Unknown desktop diagnostic event.' }
-    Add-DesktopDiagnosticEvent -Event $Event -Time ([datetime]::UtcNow)
+    $now = [datetime]::UtcNow
+    $previous = $script:lastDiagnosticTime[$Event]
+    if ($ThrottleSeconds -and $previous -and $now -ge $previous -and
+        ($now - $previous).TotalSeconds -lt $ThrottleSeconds) { return }
+    Add-DesktopDiagnosticEvent -Event $Event -Time $now
     if ($script:diagnosticPath) {
         try { Export-DesktopDiagnostics -Path $script:diagnosticPath }
         catch {

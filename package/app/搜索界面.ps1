@@ -201,7 +201,8 @@ function Render-Search {
     $sources = @($searchSession.Results | ForEach-Object Source | Where-Object { $_ } | Select-Object -Unique)
     $tmdb = Get-TmdbAuth -Cfg $cfg
     $until = $searchSession.Routes[$tmdb.BaseUrl + '|429']
-    $usingPublic = $sources -contains 'Cinemeta' -or $searchSession.CredentialIssue -or -not $tmdb.Enabled -or
+    $usingPublic = @($sources | Where-Object { $_ -in @('Cinemeta','TitleAliases','Wikidata') }).Count -gt 0 -or
+        $searchSession.FallbackReason -or $searchSession.CredentialIssue -or -not $tmdb.Enabled -or
         ($sources.Count -eq 0 -and $until -and [datetime]::UtcNow -lt $until)
     $sourceLabel = if ($usingPublic) { '搜索源：公共目录' } else { '搜索源：TMDB' }
     $ui.SearchSourceText.Text = Get-UiText $sourceLabel
@@ -371,6 +372,12 @@ function Check-BgJob {
     if ($j.Kind -eq 'shows') {
         $response = $result | Select-Object -First 1
         $searchSession.CredentialIssue = $response.CredentialIssue
+        $searchSession.FallbackReason = $response.FallbackReason
+        switch ($response.FallbackReason) {
+            'credential' { Add-DesktopDiagnostic 'search.tmdb-credential' -ThrottleSeconds 60 }
+            'limit' { Add-DesktopDiagnostic 'search.tmdb-limited' -ThrottleSeconds 60 }
+            'network' { Add-DesktopDiagnostic 'search.tmdb-network' -ThrottleSeconds 60 }
+        }
         $searchSession.Results = @($response.Items | Where-Object { $_ })
         if ($response.Error) {
             Add-DesktopDiagnostic 'search.error'
