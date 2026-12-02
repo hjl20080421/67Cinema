@@ -17,7 +17,7 @@ def check_file(path):
 
     problems = []
     has_bom = data.startswith(BOM_UTF8)
-    is_powershell = path.suffix.lower() == ".ps1"
+    is_powershell = path.suffix.lower() in {".ps1", ".psm1"}
     if is_powershell and not has_bom:
         problems.append("Windows PowerShell scripts require a UTF-8 BOM")
     if not is_powershell and has_bom:

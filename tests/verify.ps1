@@ -83,6 +83,21 @@ try {
 Assert-NoIncompleteInstall $paths
 'PASS incomplete ZIP explains the missing component and leaves no partial installation.'
 
+$paths = New-InstallPaths 'missing module'
+$packagedModule = Join-Path $package 'app\PlaybackHistory.psm1'
+$savedModule = Join-Path $root 'PlaybackHistory.psm1'
+[IO.File]::Move($packagedModule, $savedModule)
+try {
+    & $worker @paths
+    throw 'Installer accepted a missing required module'
+} catch {
+    if ($_.Exception.Message -notlike '*Missing application module: PlaybackHistory.psm1') { throw }
+} finally {
+    [IO.File]::Move($savedModule, $packagedModule)
+}
+Assert-NoIncompleteInstall $paths
+'PASS a missing module is detected before replacing app files.'
+
 $paths = New-InstallPaths 'first install'
 & $worker @paths
 $entry = '看片神器.ps1'

@@ -280,7 +280,7 @@ function Remove-DownloadHistory {
     param([string]$Gid)
 
     $archive = $script:canceledDownloads[$Gid]
-    try { $null = Invoke-Aria2 'aria2.removeDownloadResult' @($Gid) }
+    try { $null = Invoke-Aria2 -Config $cfg 'aria2.removeDownloadResult' @($Gid) }
     catch { if (!$archive -or $_.Exception.Message -notmatch '(?i)\bGID\s+[^\s]+\s+is not found') { throw } }
     if ($archive) {
         $script:canceledDownloads.Remove($Gid)
@@ -373,7 +373,7 @@ function Refresh-Ui {
     if ($Sync) {
         $restore = $script:restoreAriaOnPoll
         $script:restoreAriaOnPoll = $false
-        Apply-DownloadSnapshot (Read-DownloadSnapshot -RestoreQueue:$restore)
+        Apply-DownloadSnapshot (Read-DownloadSnapshot -Config $cfg -RestoreQueue:$restore)
         return
     }
     if ($script:rpcPoll -or [datetime]::UtcNow -lt $script:nextIdlePoll) { return }
@@ -383,7 +383,7 @@ param($Core, [bool]$CheckPipeline, [bool]$RestoreQueue)
 $ErrorActionPreference = 'Stop'
 . $Core
 $cfg = Load-Config
-Read-DownloadSnapshot -CheckPipeline:$CheckPipeline -RestoreQueue:$RestoreQueue
+Read-DownloadSnapshot -Config $cfg -CheckPipeline:$CheckPipeline -RestoreQueue:$RestoreQueue
 '@
     try {
         $script:rpcPoll = Start-UiWorker -Body $body -Arguments @{ Core = $LibScript; CheckPipeline = $checkPipeline; RestoreQueue = $script:restoreAriaOnPoll }
@@ -406,7 +406,7 @@ param($Core, $Method, $Gid)
 $ErrorActionPreference = 'Stop'
 . $Core
 $cfg = Load-Config
-$null = Invoke-Aria2 $Method @($Gid)
+$null = Invoke-Aria2 -Config $cfg $Method @($Gid)
 '@
     try {
         $script:downloadActions[$gid] = Start-UiWorker -Body $body -Arguments @{ Core = $LibScript; Method = $method; Gid = $gid }
@@ -530,7 +530,7 @@ function Update-TaskLists {
     # RPC 状态
     if ($script:rpcOk) {
         $ui.RpcDot.Fill = $brushes.success
-        $ui.RpcText.Text = ($(if ($script:uiLanguage -eq 'en') { "aria2 connected · port " } else { "已连接 aria2 · 端口 " }) + (Get-AriaPort))
+        $ui.RpcText.Text = ($(if ($script:uiLanguage -eq 'en') { "aria2 connected · port " } else { "已连接 aria2 · 端口 " }) + (Get-AriaPort -Config $cfg))
     } elseif ($script:ariaIdle) {
         $ui.RpcDot.Fill = $brushes.dim
         $ui.RpcText.Text = if ($AllRaw.Count) { (Get-UiText '下载引擎离线 · 显示上次任务') } else { (Get-UiText '下载引擎待机 · 添加任务时启动') }
@@ -553,3 +553,202 @@ function Update-TaskLists {
     }
 }
 
+function Get-TaskByGid {
+    param([string]$Gid)
+    try { return (Invoke-Aria2 -Config $cfg 'aria2.tellStatus' @($Gid)) }
+    catch {
+        if ($script:canceledDownloads.ContainsKey($Gid)) { return $script:canceledDownloads[$Gid] }
+        Set-UiNotice ((Get-UiText '任务已不可用：') + $_.Exception.Message) 'danger'
+        return $null
+    }
+}
+
+function Invoke-StopTask {
+    param([string]$Gid)
+    $task = Get-TaskByGid $Gid
+    if (-not $task) { return }
+    try {
+        if ($task.status -in @('active', 'waiting', 'paused')) {
+            Invoke-Aria2 -Config $cfg 'aria2.forceRemove' @($Gid) | Out-Null
+            if (Add-CanceledDownloadRecord $task) { Set-UiNotice (Get-UiText '已取消下载，文件已保留') 'success' }
+            else { Set-UiNotice (Get-UiText '已取消下载，无法保存取消记录') 'warn' }
+        }
+    } catch { Set-UiNotice ((Get-UiText '取消下载失败：') + $_.Exception.Message) 'danger' }
+    Refresh-Ui -Fresh
+}
+
+function Invoke-DeleteTask {
+    param([string]$Gid)
+    $task = Get-TaskByGid $Gid
+    if (-not $task) { return }
+    try {
+        $task = Resolve-AriaTask -Config $cfg -Task $task
+        $taskId = $task.gid
+        if ($script:imp.Gid -eq $taskId -or $script:impQueue.Contains($taskId)) {
+            Set-UiNotice (Get-UiText '这个任务正在入库或排队，请等它结束后重试') 'warn'
+            return
+        }
+        if ($script:imported[$taskId] -eq 'done') {
+            Set-UiNotice (Get-UiText '视频已入库，请在「媒体库」删除') 'warn'
+            return
+        }
+        $beforeStop = $task
+        $wasRunning = $task.status -in @('active', 'waiting', 'paused')
+        if (-not $wasRunning -and $script:canceledDownloads.ContainsKey($taskId)) {
+            $beforeStop = $script:canceledDownloads[$taskId]
+        }
+        $root = Get-AriaTaskDownloadRoot -Config $cfg -Task $beforeStop
+        $diskBefore = Get-FolderDiskFreeSpace -Folder $root
+        if ($wasRunning) {
+            $null = Add-CanceledDownloadRecord $beforeStop
+            $stopFailure = $null
+            try { Invoke-Aria2 -Config $cfg 'aria2.forceRemove' @($taskId) | Out-Null }
+            catch { $stopFailure = $_ }
+            for ($i = 0; $i -lt 20; $i++) {
+                try { $task = Invoke-Aria2 -Config $cfg 'aria2.tellStatus' @($taskId) }
+                catch {
+                    # A paused task may disappear from aria2 immediately instead of moving to stopped history.
+                    if ($_.Exception.Message -notmatch ('(?i)^GID\s+' + [regex]::Escape($taskId) + '\s+is not found\.?$')) { throw }
+                    $task = $script:canceledDownloads[$taskId]
+                }
+                if ($task.status -in @('removed', 'error', 'complete')) { break }
+                if ($stopFailure) { throw $stopFailure }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($task.status -notin @('removed', 'error', 'complete')) { throw (Get-UiText '下载任务尚未停止，文件暂未删除') }
+        }
+        if ($task.followedBy) {
+            $child = Resolve-AriaTask -Config $cfg -Task $task
+            Invoke-DeleteTask $child.gid
+            return
+        }
+        $number = Remove-DownloadFiles -Task $task -Root $root -PreviousTask $beforeStop -OtherTasks @(Get-AriaTasks -Config $cfg)
+        if ($number -gt 0 -and $diskBefore) {
+            $script:downloadDeletionDisk = @{ Folder = $root; Before = $diskBefore.Bytes; Until = [datetime]::UtcNow.AddSeconds(12) }
+        }
+        Remove-DownloadHistory $taskId
+        Update-TaskLists -AllRaw $script:lastAriaTasks
+        $success = if ($number -gt 0) { $(if ($script:uiLanguage -eq 'en') { "Deleted $number download files" } else { "已删除 $number 个下载文件" }) } else { (Get-UiText '已移除下载任务') }
+        Set-UiNotice $success 'success'
+    } catch { Set-UiNotice ((Get-UiText '删除未完成：') + (Get-UiErrorMessage $_.Exception)) 'danger' }
+    finally { $null = Update-DiskFreeSpace }
+    Refresh-Ui -Fresh
+}
+
+function Remove-TaskRecord {
+    param([string]$Gid)
+    try {
+        Remove-DownloadHistory $Gid
+        Set-UiNotice (Get-UiText '已移除任务记录') 'success'
+    } catch { Set-UiNotice ((Get-UiText '移除记录失败：') + $_.Exception.Message) 'danger' }
+    Refresh-Ui -Fresh
+}
+
+function Open-TaskFolder {
+    param([string]$Gid)
+    $t = Get-TaskByGid $Gid
+    if (-not $t) { return }
+    try {
+        $t = Resolve-AriaTask -Config $cfg -Task $t
+        $root = Get-AriaTaskDownloadRoot -Config $cfg -Task $t
+        $paths = @(Get-AriaFilePaths -Task $t -Root $root)
+    }
+    catch { Set-UiNotice ((Get-UiText '无法打开下载目录：') + (Get-UiErrorMessage $_.Exception)) 'danger'; return }
+    $target = $null
+    if ($paths.Count -gt 0) { $target = Split-Path $paths[0] -Parent }
+    if (-not $target -or -not (Test-Path -LiteralPath $target)) { $target = if ($t.dir) { $t.dir } else { $root } }
+    if ($target -and (Test-Path -LiteralPath $target)) { Start-Process explorer.exe -ArgumentList "`"$target`"" }
+}
+
+# ---- 确认框 ----
+function Invoke-StopConfirm {
+    param([string]$Gid)
+    $t = Get-TaskByGid $Gid
+    if (-not $t) { return }
+    Show-Confirm -Title (Get-UiText '取消这个下载？') -Text ($(if ($script:uiLanguage -eq 'en') { "Task: {0}`n`nThe task will be canceled. The existing {1} will stay in the folder. Add the original source again to try resuming." } else { "任务：{0}`n`n任务会被取消，已下载的 {1} 会保留在原文件夹。可以重新添加原资源尝试续传。" }) -f (Get-TaskName $t), (Format-Size ([double]$t.completedLength))) `
+        -Action 'stop' -Target $Gid
+}
+
+function Invoke-DeleteConfirm {
+    param([string]$Gid)
+    $t = Get-TaskByGid $Gid
+    if (-not $t) { return }
+    try { $t = Resolve-AriaTask -Config $cfg -Task $t } catch {
+        Set-UiNotice ((Get-UiText '无法删除：') + (Get-UiErrorMessage $_.Exception)) 'danger'
+        return
+    }
+    $verb = (Get-UiText '删除')
+    $extra = ''
+    if ($t.status -in @('active', 'waiting', 'paused')) {
+        $verb = (Get-UiText '停止并删除')
+        $extra = $(if ($script:uiLanguage -eq 'en') { "`n`nThis will stop the active download first." } else { "`n`n注意：这会先停掉正在进行的下载。" })
+    }
+    Show-Confirm -Title ($verb + (Get-UiText '这些文件？')) -Text ($(if ($script:uiLanguage -eq 'en') { "Task: {0}`nDownloaded: {1} / {2}`nLocation: {3}{4}`n`nThe files will be permanently deleted." } else { "任务：{0}`n已下载：{1} / {2}`n位置：{3}{4}`n`n文件会被永久删除，不进回收站。" }) -f (Get-TaskName $t), (Format-Size ([double]$t.completedLength)), (Format-Size ([double]$t.totalLength)), $t.dir, $extra) `
+        -Action 'delete' -Target $t.gid
+}
+
+function Start-Download {
+    param($Item)
+    if (-not $Item -or $script:downloadJob) { return }
+    $body = @'
+param($Item, [string]$Lib, [string]$DownloadDirectory)
+$ErrorActionPreference = 'Stop'
+. $Lib
+$cfg = Load-Config
+Start-AriaEngine -Config $cfg -Directory $DownloadDirectory -Executable $cfg.aria2c
+$existing = @(Get-AriaTasks -Config $cfg | Where-Object { $_.infoHash -eq $Item.Hash -and $_.status -notin @('removed', 'error') })
+if ($existing.Count) { return [pscustomobject]@{ Already = $true; Status = $existing[0].status } }
+$magnet = New-Magnet $Item
+$options = @{ dir = $DownloadDirectory; 'seed-time' = '0' }
+$gid = Invoke-Aria2 -Config $cfg 'aria2.addUri' @(@($magnet), $options)
+[pscustomobject]@{ Already = $false; Gid = $gid }
+'@
+    try {
+        $script:downloadJob = Start-UiWorker -Body $body -Arguments @{ Item = $Item; Lib = $LibScript; DownloadDirectory = $DownloadDir }
+        $downloadPollTimer.Start()
+        Set-UiNotice (Get-UiText '正在连接下载引擎并添加任务…') 'accent'
+    } catch { Set-UiNotice ((Get-UiText '加入下载失败：') + $_.Exception.Message) 'danger' }
+}
+
+function Check-DownloadJob {
+    if (-not $script:downloadJob -or -not $script:downloadJob.Handle.IsCompleted) { return }
+    $job = $script:downloadJob
+    $script:downloadJob = $null
+    try {
+        $result = Receive-UiWorker $job | Select-Object -First 1
+        if (-not $result) { throw (Get-UiText '下载引擎未返回任务') }
+        if ($job.Retry) {
+            $ui.TabDl.IsChecked = $true
+            Set-UiNotice (Get-UiText '已在原文件夹重新加入下载') 'success'
+        } elseif ($result.Already) {
+            if ($result.Status -eq 'complete') { $ui.TabDone.IsChecked = $true }
+            else { $ui.TabDl.IsChecked = $true }
+            Set-UiNotice (Get-UiText '这个资源已经在下载列表里') 'warn'
+        } else {
+            $ui.TabDl.IsChecked = $true
+            Set-UiNotice (Get-UiText '已加入下载队列，正在获取元数据…') 'success'
+        }
+        Refresh-Ui -Fresh
+    } catch {
+        $message = Get-UiText $(if ($job.Retry) { '重试下载失败：' } else { '加入下载失败：' })
+        Set-UiNotice ($message + (Get-UiText (Get-UiErrorMessage $_.Exception))) 'danger'
+    }
+}
+
+function Start-DownloadRetry {
+    param([string]$Gid)
+    if ($script:downloadJob) { Set-UiNotice (Get-UiText '已有下载请求在处理，请稍后重试') 'warn'; return }
+    $body = @'
+param($Core, $Gid)
+$ErrorActionPreference = 'Stop'
+. $Core
+$cfg = Load-Config
+[pscustomobject]@{ Gid = (Restart-AriaDownload -Config $cfg -Gid $Gid) }
+'@
+    try {
+        $script:downloadJob = Start-UiWorker -Body $body -Arguments @{ Core = $LibScript; Gid = $Gid }
+        $script:downloadJob.Retry = $true
+        $downloadPollTimer.Start()
+        Set-UiNotice (Get-UiText '正在重试下载…') 'accent'
+    } catch { Set-UiNotice ((Get-UiText '重试下载失败：') + (Get-UiErrorMessage $_.Exception)) 'danger' }
+}

@@ -40,6 +40,19 @@
 
 应用在安装目录的 `desktop-diagnostics.json` 中保留最近 100 条事件，用于退出后排查问题。记录只有应用版本、事件类型和时间，可以从「关于 67影院」导出。
 
+Windows 主入口负责组装窗口、切换页面和协调退出。搜索、下载、媒体库和播放器各自注册并处理所属控件的事件。下层 PowerShell 模块通过参数取得所需的数据，可以脱离窗口运行。
+
+| 模块 | 负责的行为 |
+| --- | --- |
+| `SettingsStore.psm1` | 读取旧配置、补齐默认值、原子写入 JSON |
+| `FilePaths.psm1` | 定位本机工具，校验媒体与下载文件的操作范围 |
+| `DownloadService.psm1` | 使用调用方传入的配置连接 aria2、管理队列 |
+| `MediaLibrary.psm1` | 用显式指定的目录扫描媒体库、按季索引、合并手动链接的文件夹 |
+| `PlaybackHistory.psm1` | 按记录文件读写续播状态，写入失败时恢复旧状态 |
+| `SearchSession.psm1` | 管理一次搜索会话的结果、返回路径、排队与缓存 |
+
+可运行 `tests/verify-architecture.ps1` 验证模块可独立加载，并核对两份配置、媒体索引、续播历史和搜索会话的隔离。GitHub Actions 会在构建 Windows 安装包前运行这项检查。
+
 67影院 自有源码和文档采用 [MIT 许可证](LICENSE)。第三方组件遵循各自的许可证。构建和签名见 [mpv 构建](vendor/mpv/README.md) 和 [Code signing policy / 代码签名政策](CODE_SIGNING.md)。
 
 ## 数据致谢

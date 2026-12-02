@@ -208,9 +208,16 @@ try {
     }
 
     Write-Progress -Activity '67 Cinema Setup' -Status '正在准备 67影院文件 / Preparing application files' -PercentComplete 80
+    $modules = @('SettingsStore.psm1','FilePaths.psm1','MediaLibrary.psm1','DownloadService.psm1','PlaybackHistory.psm1','SearchSession.psm1')
+    foreach ($module in $modules) {
+        if (-not [IO.File]::Exists((Join-Path $payload $module))) {
+            throw "安装包缺少程序模块。 / Missing application module: $module"
+        }
+    }
     foreach ($file in (Get-ChildItem -LiteralPath $payload -File)) {
         $cancellation.ThrowIfCancellationRequested()
         if ($file.Extension -notin @('.ps1','.py','.xaml','.lua','.cs','.conf','.cmd','.mp4','.ico','.png','.txt') -and
+            $file.Name -notin $modules -and
             $file.Name -notin @('config.example.json','desktop-en.json','tmdb-access.bin')) {
             throw "安装包包含非程序文件。 / Unexpected payload file: $($file.Name)"
         }

@@ -81,7 +81,7 @@ function Get-TaskForImport {
     $seenIds = @{}
     while ($true) {
         try {
-            $status = Invoke-Aria2 'aria2.tellStatus' @($TaskId)
+            $status = Invoke-Aria2 -Config $cfg 'aria2.tellStatus' @($TaskId)
             $failedQueries = 0
         } catch {
             if ($NoWait -or ++$failedQueries -ge 5) { throw "无法读取下载任务 $TaskId。$($_.Exception.Message)" }
@@ -153,9 +153,9 @@ if ($Gid) {
     $task = Get-TaskForImport -TaskId $Gid
 } else {
     $connected = $true
-    try { Invoke-Aria2 'aria2.getVersion' | Out-Null } catch { $connected = $false }
+    try { Invoke-Aria2 -Config $cfg 'aria2.getVersion' | Out-Null } catch { $connected = $false }
     if ($connected) {
-        $candidates = @(Get-AriaTasks | Where-Object { $_.status -in @('active', 'waiting', 'paused', 'complete') -and -not $_.followedBy })
+        $candidates = @(Get-AriaTasks -Config $cfg | Where-Object { $_.status -in @('active', 'waiting', 'paused', 'complete') -and -not $_.followedBy })
         if ($NoWait) {
             foreach ($candidate in $candidates) { Get-TaskForImport -TaskId $candidate.gid }
             if (-not $candidates.Count) { Write-Info '当前没有可接手的任务' }
@@ -171,7 +171,7 @@ if ($NoWait) {
     return
 }
 
-$mutex = [Threading.Mutex]::new($false, "Local\KPSQ-Import-$(Get-AriaPort)")
+$mutex = [Threading.Mutex]::new($false, "Local\KPSQ-Import-$(Get-AriaPort -Config $cfg)")
 $locked = $false
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
@@ -180,7 +180,7 @@ try {
     $imported = Read-ImportedTasks
     if ($task) {
         if ($imported[$task.gid]) { Write-Ok '该任务已入库'; return }
-        $downloadRoot = Get-AriaTaskDownloadRoot -Task $task
+        $downloadRoot = Get-AriaTaskDownloadRoot -Config $cfg -Task $task
         $paths = @(Get-AriaFilePaths -Task $task -Root $downloadRoot -SelectedOnly | Select-Object -Unique)
         foreach ($file in @($task.files)) {
             if ($file.path -and "$($file.selected)" -ne 'false') {
@@ -194,7 +194,7 @@ try {
         }
         $pathIndex = @{}
         foreach ($path in $paths) { $pathIndex[$path] = $true }
-        foreach ($other in @(Get-AriaTasks | Where-Object { $_.gid -ne $task.gid -and $_.status -in @('active', 'waiting', 'paused') })) {
+        foreach ($other in @(Get-AriaTasks -Config $cfg | Where-Object { $_.gid -ne $task.gid -and $_.status -in @('active', 'waiting', 'paused') })) {
             foreach ($file in @($other.files | Where-Object path)) {
                 if ($pathIndex.ContainsKey([IO.Path]::GetFullPath($file.path))) {
                     throw "另一个下载任务也在使用文件：$($file.path)"

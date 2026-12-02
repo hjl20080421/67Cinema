@@ -36,6 +36,9 @@ jobs:
       - name: Verify configuration, playback progress, downloads, and diagnostics
         shell: powershell
         run: .\tests\verify-core.ps1
+      - name: Verify Windows module boundaries
+        shell: powershell
+        run: .\tests\verify-architecture.ps1
       - name: Check signing prerequisites
         if: inputs.sign_installer
         shell: pwsh

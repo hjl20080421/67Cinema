@@ -19,6 +19,9 @@ jobs:
       - name: Verify configuration, playback progress, downloads, and diagnostics
         shell: powershell
         run: .\tests\verify-core.ps1
+      - name: Verify Windows module boundaries
+        shell: powershell
+        run: .\tests\verify-architecture.ps1
       - name: Build offline ZIP
         run: python build.py
       - name: Verify clean install, upgrade and app startup

@@ -1,72 +1,20 @@
 ﻿$MediaCoreDir = $PSScriptRoot
-. (Join-Path $MediaCoreDir '下载服务.ps1')
+Import-Module (Join-Path $MediaCoreDir 'SettingsStore.psm1') -Scope Local
+Import-Module (Join-Path $MediaCoreDir 'MediaLibrary.psm1') -Scope Local
+Import-Module (Join-Path $MediaCoreDir 'FilePaths.psm1') -Scope Local
+Import-Module (Join-Path $MediaCoreDir 'DownloadService.psm1') -Scope Local
 
 $ConfigPath = Join-Path $MediaCoreDir 'config.json'
-$VideoExt = @('.mkv', '.mp4', '.avi', '.ts', '.m2ts', '.mov', '.wmv', '.flv', '.webm', '.rmvb')
+$VideoExt = @(Get-VideoExtensions)
 $SubExt = @('.ass', '.srt', '.ssa', '.sub', '.vtt')
 
 function New-DefaultConfig {
-    [pscustomobject]@{
-        config_version  = 1
-        tmdb_api_key    = ''
-        tmdb_read_token = ''
-        tmdb_relay_url  = ''
-        use_packaged_tmdb = $true
-        subdl_api_key   = ''
-        deepseek_api_key = ''
-        quality         = '1080p'
-        min_seeders     = 3
-        allow_hdtv      = $false
-        require_subs    = $false
-        single_season_only = $true
-        sub_quality     = 'normal'
-        library_root    = $MediaCoreDir
-        download_dir    = (Join-Path $MediaCoreDir 'Downloads')
-        previous_download_dirs = @()
-        linked_library_folders = @()
-        aria2_session_dir = ''
-        aria2c          = ''
-        mpv_exe         = ''
-        aria2_rpc_secret = ''
-        python          = ''
-        max_results     = 8
-        auto_subtitle   = $true
-        subhd_cookie    = ''
-        subhd_cookie_date = ''
-        aria2_rpc_port  = 6800
-    }
+    New-CinemaSettings -ApplicationDirectory $MediaCoreDir
 }
 
 function Load-Config {
     param([switch]$UseDefaults)
-
-    $defaults = New-DefaultConfig
-    if ($UseDefaults -or -not [IO.File]::Exists($ConfigPath)) { return $defaults }
-    try {
-        $config = [IO.File]::ReadAllText($ConfigPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        if ($config -isnot [pscustomobject]) { throw '配置必须是 JSON 对象' }
-    } catch {
-        throw "无法读取配置文件：$ConfigPath"
-    }
-    foreach ($property in $defaults.PSObject.Properties) {
-        if ($null -eq $config.PSObject.Properties[$property.Name]) {
-            $config | Add-Member -NotePropertyName $property.Name -NotePropertyValue $property.Value
-        }
-    }
-    return $config
-}
-
-function Write-AtomicJson {
-    param([string]$Path, $Value)
-
-    $temp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        [IO.File]::WriteAllText($temp, ($Value | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, [NullString]::Value) }
-        else { [IO.File]::Move($temp, $Path) }
-    } finally {
-        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
-    }
+    Read-CinemaSettings -Path $ConfigPath -ApplicationDirectory $MediaCoreDir -UseDefaults:$UseDefaults
 }
 
 function Save-Config($cfg) {
@@ -134,6 +82,14 @@ function Write-Err2($t) { Write-Host "  $t" -ForegroundColor Red }
 function Write-Ok($t) { Write-Host "  $t" -ForegroundColor Green }
 
 $script:catalogRoutes = @{}
+$script:langCache = @{}
+
+function Set-CatalogCaches {
+    param([hashtable]$Routes, [hashtable]$Languages)
+
+    if ($PSBoundParameters.ContainsKey('Routes')) { $script:catalogRoutes = $Routes }
+    if ($PSBoundParameters.ContainsKey('Languages')) { $script:langCache = $Languages }
+}
 
 function Invoke-CatalogRequest {
     param([string]$Url, [hashtable]$Headers = @{}, [int]$Timeout = 20, [int]$Retry = 1, [switch]$Image)
@@ -496,7 +452,6 @@ function Resolve-MovieImdbId {
 }
 
 # 优先复用搜索结果里的原语言。只在缺少语言时用 IMDb 查 TMDB。
-$script:langCache = @{}
 function Get-OrigAudio {
     param([string]$ImdbId, [string]$Kind, $Cfg)
 
@@ -994,113 +949,25 @@ function Select-BestSources {
 }
 
 # ====================== 下载（aria2 RPC + 实时进度）======================
-function New-Magnet {
-    param($Item)
-    if ($Item.Hash -notmatch '^(?:[a-f0-9]{40}|[a-z2-7]{32})$') { throw '片源磁力标识无效' }
-    $dn = $Item.PackName
-    if (-not $dn) { $dn = $Item.FileName }
-    if (-not $dn) { $dn = 'video' }
-    $trackers = @(
-        'udp://tracker.opentrackr.org:1337/announce',
-        'udp://open.tracker.cl:1337/announce',
-        'udp://tracker.openbittorrent.com:6969/announce',
-        'udp://tracker.torrent.eu.org:451/announce',
-        'udp://exodus.desync.com:6969/announce',
-        'udp://open.stealth.si:80/announce'
-    )
-    $tr = ($trackers | ForEach-Object { '&tr=' + [uri]::EscapeDataString($_) }) -join ''
-    return 'magnet:?xt=urn:btih:' + $Item.Hash + '&dn=' + [uri]::EscapeDataString($dn) + $tr
+# Keep the existing command-line entry points for local scripts.
+function Invoke-Aria2 {
+    param([string]$Method, [object[]]$Params = @(), [int]$TimeoutMs = 2000, $Config = (Load-Config))
+
+    DownloadService\Invoke-Aria2 -Method $Method -Params $Params -TimeoutMs $TimeoutMs -Config $Config
 }
 
 function Invoke-AriaDownload {
-    param([string]$Magnet, [string]$Dir, [string]$AriaPath)
+    param([string]$Magnet, [string]$Dir, [string]$AriaPath, $Config = (Load-Config))
 
-    Start-AriaEngine -Directory $Dir -Executable $AriaPath
+    Start-AriaEngine -Config $Config -Directory $Dir -Executable $AriaPath
     $options = @{ dir = $Dir; 'seed-time' = '0' }
-    return (Invoke-Aria2 'aria2.addUri' @(@($Magnet), $options))
+    return (DownloadService\Invoke-Aria2 -Config $Config 'aria2.addUri' @(@($Magnet), $options))
 }
 
 # ====================== 导入整理 ======================
-function Get-EpisodeInfo {
-    param([string]$Name)
-
-    $base = [System.IO.Path]::GetFileNameWithoutExtension($Name)
-    $season = $null
-    $ep = $null
-
-    $m = [regex]::Match($base, '(?i)S(\d{1,2})[\s._-]*E(?:P)?(\d{1,3})')
-    if ($m.Success) { $season = [int]$m.Groups[1].Value; $ep = [int]$m.Groups[2].Value }
-    else {
-        $m = [regex]::Match($base, '(?i)\b(\d{1,2})x(\d{1,3})\b')
-        if ($m.Success) { $season = [int]$m.Groups[1].Value; $ep = [int]$m.Groups[2].Value }
-        else {
-            $m = [regex]::Match($base, '第\s*(\d{1,3})\s*[集话話回]')
-            if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-            else {
-                $m = [regex]::Match($base, '(?i)(?:^|[\s._\-\[])E(?:P)?(\d{1,3})(?:[\s._\-\]]|$)')
-                if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-            }
-        }
-    }
-
-    # 番剧常见写法：#01 / [01] / (01) / " - 01"
-    if ($null -eq $ep) {
-        $m = [regex]::Match($base, '[#＃]\s*(\d{1,3})(?!\d)')
-        if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-    }
-    if ($null -eq $ep) {
-        $m = [regex]::Match($base, '[\[\(]\s*(\d{1,3})(?:\s*v\d)?\s*[\]\)]')
-        if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-    }
-    if ($null -eq $ep) {
-        $m = [regex]::Match($base, '[-–—]\s*(\d{1,3})(?:\s*v\d)?(?:\s|\[|\(|$)')
-        if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-    }
-    if ($null -eq $ep) {
-        # 兜底：独立数字（先剔掉分辨率/声道/编码/年份，免得把 1080 / 5.1 当集号）
-        $clean = [regex]::Replace($base, '(?i)\b\d{3,4}x\d{3,4}\b|\b\d{1,2}\.\d\b|\b\d{3,4}p\b|x26[45]|h\.?26[45]|\b10bit\b|\bbit\b|\b(19|20)\d{2}\b', ' ')
-        $m = [regex]::Match($clean, '(?:^|[\s._\-])(\d{1,2})(?:v\d)?(?:[\s._\-]|$)')
-        if ($m.Success) { $ep = [int]$m.Groups[1].Value }
-    }
-
-    if ($null -ne $ep -and @(2160, 1080, 720, 480, 265, 264) -contains $ep) { $ep = $null }
-
-    $title = ''
-    if ($null -ne $ep) {
-        $t = $base
-        $t = [regex]::Replace($t, '(?i)S\d{1,2}[\s._-]*E(?:P)?\d{1,3}', '')
-        $t = [regex]::Replace($t, '(?i)\b\d{1,2}x\d{1,3}\b', '')
-        $t = [regex]::Replace($t, '第\s*\d{1,3}\s*[集话話]', '')
-        $t = [regex]::Replace($t, '(?i)\bEP?\d{1,3}\b', '')
-        $t = [regex]::Replace($t, '[#＃]\s*\d{1,3}', '')
-        $t = [regex]::Replace($t, '[\[\(]\s*\d{1,3}(?:\s*v\d)?\s*[\]\)]', ' ')
-        $t = [regex]::Replace($t, '[-–—]\s*\d{1,3}(?:v\d)?(?:\s|$)', ' ')
-        $t = [regex]::Replace($t, '(?i)\b(2160p|1080p|720p|480p|WEB-?DL|WEBRip|BluRay|BDRip|HDTV|HEVC|H\.?265|H\.?264|x265|x264|HDR10\+?|DV|AAC|DDP?5\.?1|DTS|TrueHD|Atmos|10bit|8bit|REPACK|PROPER|MULTi|CHS|CHT|ENG|iNTERNAL)\b', '')
-        $t = $t -replace '[\[\]\(\)\{\}]', ' '
-        $t = $t -replace '[._]', ' '
-        $t = $t -replace '\s{2,}', ' '
-        $title = $t.Trim(' ', '-', '_')
-        if ($title.Length -gt 60) { $title = $title.Substring(0, 60).Trim() }
-    }
-
-    [pscustomobject]@{ Season = $season; Episode = $ep; Title = $title }
-}
-
 . (Join-Path $MediaCoreDir '媒体入库.ps1')
 
 # ====================== 离线元数据 ======================
-function Find-DesktopExecutable {
-    param([string]$Name, [string]$Configured, [string]$ToolFolder, [string[]]$Fallback)
-
-    $localCopy = Join-Path $MediaCoreDir ("tools\{0}\{1}" -f $ToolFolder, $Name)
-    foreach ($candidate in (@($Configured, $localCopy) + @($Fallback))) {
-        if ($candidate -and [IO.File]::Exists($candidate)) { return $candidate }
-    }
-    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue |
-        Where-Object { $Name -ne 'python.exe' -or $_.Source -notlike '*\Microsoft\WindowsApps\*' } | Select-Object -First 1
-    if ($command) { return $command.Source }
-}
-
 function Find-Python {
     $pathCandidates = @(
         Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Python') -Directory -Filter 'Python*' -ErrorAction SilentlyContinue |

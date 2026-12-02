@@ -6,7 +6,7 @@
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '影视核心.ps1')
-$script:catalogRoutes = $Routes
+Set-CatalogCaches -Routes $Routes
 $credentialIssue = ''
 $items = @()
 $failure = ''

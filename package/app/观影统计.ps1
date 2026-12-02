@@ -95,7 +95,7 @@ function Render-ViewingProfile {
     $ui.ViewingToday.Text = Format-ViewingDuration $days[-1].Seconds
     $ui.ViewingWeek.Text = Format-ViewingDuration $weekTotal
     $ui.ViewingAll.Text = Format-ViewingDuration $total
-    $ui.ViewingCompleted.Text = [string]@($script:playbackProgress.Values | Where-Object { $_.Completed -eq $true }).Count
+    $ui.ViewingCompleted.Text = [string]@(Get-PlaybackProgressEntries | ForEach-Object Value | Where-Object { $_.Completed -eq $true }).Count
 
     $ui.ViewingChart.Children.Clear()
     foreach ($day in $days) {
@@ -131,7 +131,7 @@ function Render-ViewingProfile {
 
     $ui.ViewingRecent.Children.Clear()
     $count = 0
-    foreach ($entry in ($script:playbackProgress.GetEnumerator() | Where-Object { $_.Value.LastPlayedUtc } |
+    foreach ($entry in (Get-PlaybackProgressEntries | Where-Object { $_.Value.LastPlayedUtc } |
             Sort-Object { [long]$_.Value.LastPlayedUtc } -Descending)) {
         try {
             $file = [IO.FileInfo]::new([string]$entry.Key)

@@ -129,7 +129,7 @@ function Stop-Mpv {
     $hadPlayback = [bool]$script:mpv
     if ($hadPlayback) { Save-ViewingStats }
     if (-not $ForRecovery) {
-        Save-PlaybackCheckpoint -Final -Finished:$Finished
+        Save-PlaybackCheckpoint -Playback $script:mpv -Final -Finished:$Finished
         if (-not $SkipLibraryRefresh -and $script:currentTab -eq 'lib' -and $script:mpv -and ($Finished -or $script:mpv.Completed)) {
             Show-NextLibraryEpisode -Path $script:mpv.File.FullName
         }
@@ -445,7 +445,7 @@ function Apply-PlayerSnapshot {
         return
     }
     if ($du -gt 0 -and !$script:mpv.SubtitleTrackChecked) { Update-EmbeddedSubtitleStatus }
-    Save-PlaybackCheckpoint
+    Save-PlaybackCheckpoint -Playback $script:mpv
 
     if ($null -ne $tp -and $du -gt 0) {
         $hold = ((Get-Date) - $script:seekHold).TotalMilliseconds -lt 500
@@ -1262,3 +1262,30 @@ $playerVolumeTimer.Add_Tick({
 
 $script:windowControls = New-PlayerControls
 $ui.PlayerControls.Child = $script:windowControls.Root
+
+function Test-PlayerActive { return [bool]$script:mpv }
+
+function Restore-PlayerAfterCookiePanel {
+    if ($script:cookiePlayback) {
+        $restoreFull = $script:mpv -eq $script:cookiePlayback.Player -and $script:cookiePlayback.Full
+        $script:cookiePlayback = $null
+        $ui.VideoHost.Visibility = 'Visible'
+        if ($restoreFull -and -not $script:playerFull) { Toggle-Full }
+    }
+}
+
+$ui.PlayerClose.Add_Click({ Stop-Mpv })
+$ui.PlayerMin.Add_Click({ $win.WindowState = 'Minimized' })
+$ui.PlayerExitApp.Add_Click({ $win.Close() })
+$ui.PlayerHeader.Add_MouseLeftButtonDown({
+    param($sender, $event)
+    if (-not $script:mpv -or $ui.PlayerClose.IsMouseOver -or
+        $ui.PlayerMin.IsMouseOver -or $ui.PlayerExitApp.IsMouseOver) { return }
+    if ($event.ClickCount -eq 2) {
+        $event.Handled = $true
+        Toggle-Full
+    } elseif (-not $script:playerFull) {
+        try { $win.DragMove() } catch [InvalidOperationException] { }
+    }
+})
+$win.Add_Closed({ try { Close-FsBar } catch { } })

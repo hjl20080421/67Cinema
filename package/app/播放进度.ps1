@@ -1,92 +1,59 @@
-﻿$script:playbackProgressPath = Join-Path $ScriptDir 'playback-progress.json'
-$script:playbackProgress = @{}
-try {
-    if ([IO.File]::Exists($script:playbackProgressPath)) {
-        $stored = [IO.File]::ReadAllText($script:playbackProgressPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        foreach ($entry in $stored.PSObject.Properties) { $script:playbackProgress[$entry.Name] = $entry.Value }
+﻿Import-Module (Join-Path $PSScriptRoot 'PlaybackHistory.psm1') -Scope Local
+
+function Initialize-PlaybackProgress {
+    param([string]$Path)
+    try { $script:playbackHistory = Open-PlaybackHistory -Path $Path }
+    catch {
+        $script:playbackHistory = Open-PlaybackHistory -Path $Path -IgnoreExisting
+        Append-Log ($(if ($script:uiLanguage -eq 'en') { "`r`nCould not read playback progress: " } else { "`r`n读取播放进度失败：" }) + $_.Exception.Message + "`r`n")
     }
-} catch {
-    Append-Log ($(if ($script:uiLanguage -eq 'en') { "`r`nCould not read playback progress: " } else { "`r`n读取播放进度失败：" }) + $_.Exception.Message + "`r`n")
 }
+
+Initialize-PlaybackProgress -Path (Join-Path $ScriptDir 'playback-progress.json')
 
 function Get-PlaybackRecord {
     param([IO.FileInfo]$File)
-
-    $saved = $script:playbackProgress[$File.FullName]
-    if ($saved -and "$($saved.Length)" -eq "$($File.Length)" -and
-        "$($saved.Modified)" -eq "$($File.LastWriteTimeUtc.Ticks)") { return $saved }
-    return $null
-}
-
-function Test-WatchedThreshold {
-    param([double]$Position, [double]$Duration)
-    return $Duration -gt 0 -and $Position -ge ($Duration * 0.95)
+    Get-PlaybackHistoryRecord -History $script:playbackHistory -File $File
 }
 
 function Test-PlaybackCompleted {
     param([IO.FileInfo]$File)
-
-    $saved = Get-PlaybackRecord $File
-    return ($saved -and $saved.Completed -eq $true)
+    Test-PlaybackHistoryCompleted -History $script:playbackHistory -File $File
 }
 
 function Get-PlaybackResume {
     param([IO.FileInfo]$File)
-
-    $saved = Get-PlaybackRecord $File
-    if (-not $saved -or $saved.Completed -eq $true) { return 0.0 }
-    $position = 0.0
-    if (-not [double]::TryParse([string]$saved.Seconds, [ref]$position) -or
-        [double]::IsNaN($position) -or [double]::IsInfinity($position) -or $position -lt 1) { return 0.0 }
-    return $position
+    Get-PlaybackHistoryResume -History $script:playbackHistory -File $File
 }
 
-function Write-PlaybackProgress {
-    try {
-        Write-AtomicJson -Path $script:playbackProgressPath -Value $script:playbackProgress
-        return $true
-    } catch {
-        Append-Log ($(if ($script:uiLanguage -eq 'en') { "`r`nCould not save playback progress: " } else { "`r`n保存播放进度失败：" }) + $_.Exception.Message + "`r`n")
-        return $false
-    }
+function Get-PlaybackProgressEntries {
+    Get-PlaybackHistoryEntries -History $script:playbackHistory
+}
+
+function Write-PlaybackProgressError {
+    param([Exception]$Failure)
+    Append-Log ($(if ($script:uiLanguage -eq 'en') { "`r`nCould not save playback progress: " } else { "`r`n保存播放进度失败：" }) + $Failure.Message + "`r`n")
 }
 
 function Remove-PlaybackProgress {
     param([string[]]$Paths)
-
-    $removed = @{}
-    foreach ($path in $Paths) {
-        if ($script:playbackProgress.ContainsKey($path)) {
-            $removed[$path] = $script:playbackProgress[$path]
-            $script:playbackProgress.Remove($path)
-        }
-    }
-    if (-not $removed.Count -or (Write-PlaybackProgress)) { return $true }
-    foreach ($path in $removed.Keys) { $script:playbackProgress[$path] = $removed[$path] }
-    return $false
+    try {
+        Remove-PlaybackHistoryRecords -History $script:playbackHistory -Paths $Paths
+        return $true
+    } catch { Write-PlaybackProgressError $_.Exception; return $false }
 }
 
 function Set-PlaybackRecord {
     param([IO.FileInfo]$File, [double]$Position, [double]$Duration, [switch]$Completed, [switch]$KeepLastPlayed)
-
-    $path = $File.FullName
-    $before = $script:playbackProgress[$path]
-    $script:playbackProgress[$path] = @{
-        Seconds = $(if ($Completed) { 0.0 } else { [math]::Round($Position, 2) })
-        Duration = $Duration; Completed = [bool]$Completed
-        Length = "$($File.Length)"; Modified = "$($File.LastWriteTimeUtc.Ticks)"
-        LastPlayedUtc = $(if ($KeepLastPlayed) { $before.LastPlayedUtc } else { [datetime]::UtcNow.Ticks })
-    }
-    if (Write-PlaybackProgress) { return $true }
-    if ($null -eq $before) { $script:playbackProgress.Remove($path) }
-    else { $script:playbackProgress[$path] = $before }
-    return $false
+    try {
+        Save-PlaybackHistoryRecord -History $script:playbackHistory @PSBoundParameters
+        return $true
+    } catch { Write-PlaybackProgressError $_.Exception; return $false }
 }
 
 function Save-PlaybackCheckpoint {
-    param([switch]$Final, [switch]$Finished)
+    param([hashtable]$Playback, [switch]$Final, [switch]$Finished)
 
-    $playback = $script:mpv
     if (-not $playback -or $playback.Completed) { return }
     if ($Final -and -not $Finished -and -not $playback.Proc.HasExited) {
         $position = Get-MpvProp 'time-pos'
@@ -237,4 +204,3 @@ $win.Add_Closed({
         else { [void]$worker.PS.BeginStop($null, $null) }
     }
 })
-

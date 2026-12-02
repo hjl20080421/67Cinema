@@ -41,12 +41,12 @@ try {
     Assert-Check ($cfg.config_version -eq 1 -and $cfg.ui_language -eq 'en' -and
         $cfg.legacy_extra.keep -eq 'fixture' -and (Get-FileHash -LiteralPath $ConfigPath).Hash -eq $legacyHash) 'Legacy config adds defaults in memory and retains unknown settings'
 
-    $session = Get-AriaSessionPath (Get-AriaSessionDirectory)
+    $session = Get-AriaSessionPath (Get-AriaSessionDirectory -Config $cfg)
     [IO.File]::WriteAllText($session, 'fixture download session')
     $cfg = Set-DownloadDirectory $newDownloads
     Assert-Check ($cfg.download_dir -eq $newDownloads -and @($cfg.previous_download_dirs).Count -eq 1 -and
         $cfg.previous_download_dirs[0] -eq $originalDownloads -and
-        (Get-AriaSessionPath (Get-AriaSessionDirectory)) -eq $session -and
+        (Get-AriaSessionPath (Get-AriaSessionDirectory -Config $cfg)) -eq $session -and
         [IO.File]::ReadAllText($session) -eq 'fixture download session') 'Changing download location preserves the original session'
     $cfg = Set-DownloadDirectory $originalDownloads
     $cfg = Set-DownloadDirectory $newDownloads
@@ -63,13 +63,13 @@ try {
         @{ path = $mainFile; selected = 'true' }
         @{ path = $extraFile; selected = 'false' }
     ) }
-    $taskRoot = Get-AriaTaskDownloadRoot $task
+    $taskRoot = Get-AriaTaskDownloadRoot -Config $cfg $task
     $selected = @(Get-AriaFilePaths -Task $task -Root $taskRoot -SelectedOnly)
     Assert-Check ($taskRoot -eq $originalDownloads -and $selected.Count -eq 1 -and $selected[0] -eq $mainFile) 'Existing download resolves in former folder and selects only chosen files'
     $outside = Join-Path $ScriptDir '独立目录'
     [void][IO.Directory]::CreateDirectory($outside)
     $rejected = $false
-    try { $null = Get-AriaTaskDownloadRoot @{ dir = $outside } } catch { $rejected = $true }
+    try { $null = Get-AriaTaskDownloadRoot -Config $cfg @{ dir = $outside } } catch { $rejected = $true }
     Assert-Check $rejected 'An unconfigured download folder is rejected'
 
     $invalid = '{"download_dir":'
@@ -89,11 +89,11 @@ try {
         (Get-PlaybackResume $file) -eq 0) 'Half a second is below the resume threshold'
     Assert-Check ((Set-PlaybackRecord -File $file -Duration 100 -Completed) -and
         (Test-PlaybackCompleted $file) -and (Get-PlaybackResume $file) -eq 0) 'Completed file starts from the beginning'
-    $script:mpv = @{
+    $playback = @{
         File = $file; Position = 12.75; Duration = 100; ReplayingCompleted = $true
         Completed = $false; NextSave = [datetime]::MinValue
     }
-    Save-PlaybackCheckpoint
+    Save-PlaybackCheckpoint -Playback $playback
     . (Join-Path $app '播放进度.ps1')
     Assert-Check ((Get-PlaybackResume $file) -eq 12.75 -and -not (Test-PlaybackCompleted $file)) 'A replay below 95 percent survives reload as the current position'
     [IO.File]::AppendAllText($file.FullName, ' replaced')

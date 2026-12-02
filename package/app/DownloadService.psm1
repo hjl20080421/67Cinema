@@ -1,11 +1,35 @@
-﻿function Get-AriaSecret {
-    if (-not $cfg.aria2_rpc_secret) { throw '缺少本机下载引擎设置，请使用 67影院安装程序初始化。' }
-    return [string]$cfg.aria2_rpc_secret
+﻿Import-Module (Join-Path $PSScriptRoot 'FilePaths.psm1') -Scope Local
+
+function New-Magnet {
+    param($Item)
+    if ($Item.Hash -notmatch '^(?:[a-f0-9]{40}|[a-z2-7]{32})$') { throw '片源磁力标识无效' }
+    $dn = $Item.PackName
+    if (-not $dn) { $dn = $Item.FileName }
+    if (-not $dn) { $dn = 'video' }
+    $trackers = @(
+        'udp://tracker.opentrackr.org:1337/announce',
+        'udp://open.tracker.cl:1337/announce',
+        'udp://tracker.openbittorrent.com:6969/announce',
+        'udp://tracker.torrent.eu.org:451/announce',
+        'udp://exodus.desync.com:6969/announce',
+        'udp://open.stealth.si:80/announce'
+    )
+    $tr = ($trackers | ForEach-Object { '&tr=' + [uri]::EscapeDataString($_) }) -join ''
+    return 'magnet:?xt=urn:btih:' + $Item.Hash + '&dn=' + [uri]::EscapeDataString($dn) + $tr
+}
+
+function Get-AriaSecret {
+    param([Parameter(Mandatory)]$Config)
+
+    if (-not $Config.aria2_rpc_secret) { throw '缺少本机下载引擎设置，请使用 67影院安装程序初始化。' }
+    return [string]$Config.aria2_rpc_secret
 }
 
 function Get-AriaPort {
-    if ($cfg -and $cfg.aria2_rpc_port) {
-        $port = [int]$cfg.aria2_rpc_port
+    param([Parameter(Mandatory)]$Config)
+
+    if ($Config -and $Config.aria2_rpc_port) {
+        $port = [int]$Config.aria2_rpc_port
         if ($port -lt 1 -or $port -gt 65535) { throw 'aria2_rpc_port 无效' }
         return $port
     }
@@ -13,7 +37,9 @@ function Get-AriaPort {
 }
 
 function Test-AriaListening {
-    $port = Get-AriaPort
+    param([Parameter(Mandatory)]$Config)
+
+    $port = Get-AriaPort -Config $Config
     foreach ($endpoint in [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()) {
         if ($endpoint.Port -eq $port -and
             $endpoint.Address -in @([Net.IPAddress]::Loopback, [Net.IPAddress]::Any)) { return $true }
@@ -22,12 +48,12 @@ function Test-AriaListening {
 }
 
 function Invoke-Aria2 {
-    param([string]$Method, [object[]]$Params = @(), [int]$TimeoutMs = 2000)
+    param([string]$Method, [object[]]$Params = @(), [int]$TimeoutMs = 2000, [Parameter(Mandatory)]$Config)
 
-    $body = @{ jsonrpc = '2.0'; id = 'media'; method = $Method; params = @("token:$(Get-AriaSecret)") + $Params } |
+    $body = @{ jsonrpc = '2.0'; id = 'media'; method = $Method; params = @("token:$(Get-AriaSecret -Config $Config)") + $Params } |
         ConvertTo-Json -Compress -Depth 12
     $data = [Text.Encoding]::UTF8.GetBytes($body)
-    $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$(Get-AriaPort)/jsonrpc")
+    $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$(Get-AriaPort -Config $Config)/jsonrpc")
     $request.Proxy = $null
     $request.Method = 'POST'
     $request.ContentType = 'application/json; charset=utf-8'
@@ -54,13 +80,15 @@ function Invoke-Aria2 {
     }
     if ($Method -in @('aria2.addUri', 'aria2.addTorrent', 'aria2.addMetalink', 'aria2.pause', 'aria2.forcePause',
             'aria2.unpause', 'aria2.remove', 'aria2.forceRemove')) {
-        try { $null = Invoke-Aria2 'aria2.saveSession' -TimeoutMs 1200 }
+        try { $null = Invoke-Aria2 -Config $Config 'aria2.saveSession' -TimeoutMs 1200 }
         catch { Write-Verbose ('下载队列暂时无法保存，将由下载引擎重试：' + $_.Exception.Message) }
     }
     return $result
 }
 
 function Get-AriaTasks {
+    param([Parameter(Mandatory)]$Config)
+
     $keys = @('gid', 'status', 'totalLength', 'completedLength', 'downloadSpeed', 'connections',
         'numSeeders', 'dir', 'files', 'bittorrent', 'errorMessage', 'errorCode', 'infoHash', 'followedBy')
     $seen = @{}
@@ -69,7 +97,7 @@ function Get-AriaTasks {
         do {
             if ($method -eq 'aria2.tellActive') { $rpcArgs = ,$keys }
             else { $rpcArgs = @($offset, 100, $keys) }
-            $page = @(Invoke-Aria2 $method $rpcArgs)
+            $page = @(Invoke-Aria2 -Config $Config $method $rpcArgs)
             foreach ($task in $page) {
                 if ($task -and $task.gid -and -not $seen.ContainsKey($task.gid)) {
                     $seen[$task.gid] = $true
@@ -82,7 +110,7 @@ function Get-AriaTasks {
 }
 
 function Read-DownloadSnapshot {
-    param([switch]$CheckPipeline, [switch]$RestoreQueue)
+    param([switch]$CheckPipeline, [switch]$RestoreQueue, [Parameter(Mandatory)]$Config)
 
     $snapshot = @{ Status = 'idle'; Tasks = @(); Message = ''; PipelineRunning = $null }
     if ($CheckPipeline) {
@@ -92,11 +120,11 @@ function Read-DownloadSnapshot {
         } catch { }
     }
     try {
-        if ($RestoreQueue -and -not (Test-AriaListening) -and (Test-AriaSavedQueue (Get-AriaSessionDirectory))) {
-            Start-AriaEngine -Directory $cfg.download_dir -Executable $cfg.aria2c
+        if ($RestoreQueue -and -not (Test-AriaListening -Config $Config) -and (Test-AriaSavedQueue (Get-AriaSessionDirectory -Config $Config))) {
+            Start-AriaEngine -Config $Config -Directory $Config.download_dir -Executable $Config.aria2c
         }
-        if (Test-AriaListening) {
-            $snapshot.Tasks = @(Get-AriaTasks)
+        if (Test-AriaListening -Config $Config) {
+            $snapshot.Tasks = @(Get-AriaTasks -Config $Config)
             $snapshot.Status = 'ok'
         }
     } catch {
@@ -109,10 +137,11 @@ function Read-DownloadSnapshot {
 }
 
 function Get-AriaSessionDirectory {
-    param([string]$DownloadDirectory = $cfg.download_dir)
+    param([string]$DownloadDirectory, [Parameter(Mandatory)]$Config)
 
-    if ($cfg.aria2_session_dir) { return [string]$cfg.aria2_session_dir }
-    return $DownloadDirectory
+    if ($Config.aria2_session_dir) { return [string]$Config.aria2_session_dir }
+    if ($PSBoundParameters.ContainsKey('DownloadDirectory')) { return $DownloadDirectory }
+    return [string]$Config.download_dir
 }
 
 function Get-AriaSessionPath {
@@ -132,21 +161,21 @@ function Test-AriaSavedQueue {
 }
 
 function Start-AriaEngine {
-    param([string]$Directory, [string]$Executable)
+    param([string]$Directory, [string]$Executable, [Parameter(Mandatory)]$Config)
 
-    if (Test-AriaListening) { try { Invoke-Aria2 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
-    $port = Get-AriaPort
+    if (Test-AriaListening -Config $Config) { try { Invoke-Aria2 -Config $Config 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
+    $port = Get-AriaPort -Config $Config
     $mutex = [Threading.Mutex]::new($false, "Local\KPSQ-Aria-$port")
     $locked = $false
     try {
         try { $locked = $mutex.WaitOne(8000) } catch [Threading.AbandonedMutexException] { $locked = $true }
         if (-not $locked) { throw '等待下载引擎启动超时' }
-        if (Test-AriaListening) { try { Invoke-Aria2 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
+        if (Test-AriaListening -Config $Config) { try { Invoke-Aria2 -Config $Config 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
 
         $Executable = Find-DesktopExecutable -Name 'aria2c.exe' -Configured $Executable -ToolFolder 'aria2'
         if (-not $Executable) { throw '找不到 aria2c.exe。安装方法见安装说明。' }
         # 已有会话及其缺省任务路径随原始目录保留。添加任务时单独传入目标目录。
-        $directoryPath = [IO.Path]::GetFullPath((Get-AriaSessionDirectory -DownloadDirectory $Directory))
+        $directoryPath = [IO.Path]::GetFullPath((Get-AriaSessionDirectory -Config $Config -DownloadDirectory $Directory))
         [void][IO.Directory]::CreateDirectory($directoryPath)
         $sessionPath = Get-AriaSessionPath $directoryPath
         if (-not [IO.File]::Exists($sessionPath)) {
@@ -154,7 +183,7 @@ function Start-AriaEngine {
             $session.Dispose()
         }
         $ariaArguments = @(
-            '--enable-rpc=true', "--rpc-listen-port=$port", '--rpc-listen-all=false', "--rpc-secret=$(Get-AriaSecret)",
+            '--enable-rpc=true', "--rpc-listen-port=$port", '--rpc-listen-all=false', "--rpc-secret=$(Get-AriaSecret -Config $Config)",
             "--dir=`"$directoryPath`"", "--input-file=`"$sessionPath`"", "--save-session=`"$sessionPath`"",
             '--save-session-interval=5', '--auto-save-interval=10', '--max-download-result=1000', '--seed-time=0',
             '--bt-save-metadata=true', '--bt-load-saved-metadata=true',
@@ -166,7 +195,7 @@ function Start-AriaEngine {
         try {
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
                 if ($process.HasExited) { throw "aria2c 启动失败（退出码 $($process.ExitCode)，RPC 端口 $port）" }
-                if (Test-AriaListening) { try { Invoke-Aria2 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
+                if (Test-AriaListening -Config $Config) { try { Invoke-Aria2 -Config $Config 'aria2.getVersion' -TimeoutMs 500 | Out-Null; return } catch { } }
                 Start-Sleep -Milliseconds 150
             }
             throw "aria2c 启动超时（RPC 端口 $port）"
@@ -179,41 +208,15 @@ function Start-AriaEngine {
     }
 }
 
-function Resolve-DownloadPath {
-    param([string]$Root, [string]$Path)
-
-    if ([string]::IsNullOrWhiteSpace($Root) -or $Path -notmatch '^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])') {
-        throw '任务文件路径必须是绝对路径'
-    }
-    $rootPrefix = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + '\'
-    $fullPath = [IO.Path]::GetFullPath($Path)
-    if (-not $fullPath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
-        $fullPath.Length -le $rootPrefix.Length -or $fullPath.Substring($rootPrefix.Length) -match '[:*?]') {
-        throw "路径不在允许的目录内：$Path"
-    }
-    $current = $fullPath
-    while ($current) {
-        try {
-            if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) {
-                throw "拒绝操作链接或重解析点：$current"
-            }
-        } catch [IO.FileNotFoundException] {
-        } catch [IO.DirectoryNotFoundException] {
-        }
-        $current = [IO.Path]::GetDirectoryName($current)
-    }
-    return $fullPath
-}
-
 function Get-AriaTaskDownloadRoot {
-    param($Task)
+    param($Task, [Parameter(Mandatory)]$Config)
 
     $taskPath = $Task.dir
     if (-not $taskPath) { $taskPath = ($Task.files | Where-Object path | Select-Object -First 1).path }
-    if (-not $taskPath) { return [string]$cfg.download_dir }
+    if (-not $taskPath) { return [string]$Config.download_dir }
     if ($taskPath -notmatch '^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])') { throw '任务文件路径必须是绝对路径' }
     $taskPath = [IO.Path]::GetFullPath($taskPath).TrimEnd('\', '/')
-    $roots = @($cfg.download_dir, (Get-AriaSessionDirectory)) + @($cfg.previous_download_dirs)
+    $roots = @($Config.download_dir, (Get-AriaSessionDirectory -Config $Config)) + @($Config.previous_download_dirs)
     foreach ($folder in ($roots | Where-Object { $_ } | Sort-Object Length -Descending)) {
         $root = [IO.Path]::GetFullPath($folder).TrimEnd('\', '/')
         if ($taskPath -eq $root -or $taskPath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -233,17 +236,17 @@ function Get-AriaFilePaths {
 }
 
 function Restart-AriaDownload {
-    param([ValidatePattern('^[a-f0-9]{16}$')][string]$Gid)
+    param([ValidatePattern('^[a-f0-9]{16}$')][string]$Gid, [Parameter(Mandatory)]$Config)
 
-    $task = Invoke-Aria2 'aria2.tellStatus' @($Gid)
+    $task = Invoke-Aria2 -Config $Config 'aria2.tellStatus' @($Gid)
     if ($task.status -ne 'error') { throw '任务已不在下载失败列表' }
-    $root = Get-AriaTaskDownloadRoot -Task $task
+    $root = Get-AriaTaskDownloadRoot -Config $Config -Task $task
     $directory = if ($task.dir) { [IO.Path]::GetFullPath($task.dir) } else { $root }
     $null = Resolve-DownloadPath -Root $root -Path (Join-Path $directory '.retry-path-check')
     $paths = @(Get-AriaFilePaths -Task $task -Root $root -SelectedOnly)
     $hash = [string]$task.infoHash
     if ($hash -notmatch '^[a-fA-F0-9]{40}$') { $hash = '' }
-    foreach ($other in (Get-AriaTasks)) {
+    foreach ($other in (Get-AriaTasks -Config $Config)) {
         if ($other.gid -eq $Gid -or $other.status -notin @('active','waiting','paused','complete')) { continue }
         if ($hash -and $other.infoHash -eq $hash) { throw '同一个资源已在下载列表' }
         foreach ($file in $other.files) {
@@ -263,28 +266,28 @@ function Restart-AriaDownload {
             }
             $options['seed-time'] = '0'
             $contents = [Convert]::ToBase64String([IO.File]::ReadAllBytes($metadata))
-            $newId = Invoke-Aria2 'aria2.addTorrent' @($contents, @(), $options)
+            $newId = Invoke-Aria2 -Config $Config 'aria2.addTorrent' @($contents, @(), $options)
         } else {
             if (@($task.files | Where-Object { "$($_.selected)" -eq 'false' }).Count) { throw '找不到原任务的种子文件，请重新添加原资源并确认文件选择' }
             $options['seed-time'] = '0'
             $magnet = $uris | Where-Object { $_ -match ('^magnet:\?xt=urn:btih:' + $hash + '(?:&|$)') } | Select-Object -First 1
             if (!$magnet) { $magnet = New-Magnet @{ Hash = $hash; PackName = [string]$task.bittorrent.info.name } }
-            $newId = Invoke-Aria2 'aria2.addUri' @(@($magnet), $options)
+            $newId = Invoke-Aria2 -Config $Config 'aria2.addUri' @(@($magnet), $options)
         }
     } else {
         $links = @($uris | Where-Object { $_ -match '^https?://' })
         if ($paths.Count -ne 1 -or !$links.Count) { throw '找不到原下载地址，请重新添加原资源' }
         $options.dir = [IO.Path]::GetDirectoryName($paths[0])
         $options.out = [IO.Path]::GetFileName($paths[0])
-        $newId = Invoke-Aria2 'aria2.addUri' @($links, $options)
+        $newId = Invoke-Aria2 -Config $Config 'aria2.addUri' @($links, $options)
     }
     if ($newId -notmatch '^[a-f0-9]{16}$') { throw '下载引擎未返回任务' }
-    try { $null = Invoke-Aria2 'aria2.removeDownloadResult' @($Gid) } catch { Write-Verbose $_.Exception.Message }
+    try { $null = Invoke-Aria2 -Config $Config 'aria2.removeDownloadResult' @($Gid) } catch { Write-Verbose $_.Exception.Message }
     return $newId
 }
 
 function Resolve-AriaTask {
-    param($Task)
+    param($Task, [Parameter(Mandatory)]$Config)
 
     $seen = @{}
     while ($Task.followedBy) {
@@ -293,7 +296,7 @@ function Resolve-AriaTask {
             throw '任务已分成多个子项，请从下载列表选择要删除的那一项'
         }
         $seen[$Task.gid] = $true
-        $Task = Invoke-Aria2 'aria2.tellStatus' @($children[0])
+        $Task = Invoke-Aria2 -Config $Config 'aria2.tellStatus' @($children[0])
     }
     return $Task
 }
@@ -373,19 +376,6 @@ function Remove-DownloadFiles {
     return $removed
 }
 
-function Remove-EmptyMediaFolders {
-    param([string]$Root, [string[]]$Paths)
-
-    $rootPath = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
-    foreach ($path in $Paths) {
-        $folder = [IO.Path]::GetDirectoryName($path)
-        while ($folder -and $folder.TrimEnd('\') -ne $rootPath) {
-            [void](Resolve-DownloadPath -Root $Root -Path $folder)
-            if ([IO.Directory]::Exists($folder)) {
-                if (@(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop).Count -gt 0) { break }
-                try { [IO.Directory]::Delete($folder, $false) } catch [IO.IOException] { break }
-            }
-            $folder = [IO.Path]::GetDirectoryName($folder)
-        }
-    }
-}
+Export-ModuleMember -Function Get-AriaPort, Test-AriaListening, Invoke-Aria2, Get-AriaTasks, Read-DownloadSnapshot,
+    Get-AriaSessionDirectory, Get-AriaSessionPath, Start-AriaEngine, Get-AriaTaskDownloadRoot, Get-AriaFilePaths,
+    Restart-AriaDownload, Resolve-AriaTask, Remove-DownloadFiles, New-Magnet
