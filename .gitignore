@@ -1,0 +1,26 @@
+# Machine-specific configuration and credentials
+config.json
+tmdb-access.bin
+.env
+.env.*
+*.log
+
+# Media, downloads, caches, and local state
+电影/
+美剧/
+番剧/
+Downloads/
+下载/
+data/
+封面缓存/
+playback-progress.json
+viewing-stats.json
+subtitle-status.json
+imported.json
+canceled-downloads.json
+*.session
+*.aria2
+67影院更新备份-*/
+
+# Release assets are attached to GitHub Releases
+*.zip
