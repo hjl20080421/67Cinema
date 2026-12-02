@@ -1,0 +1,108 @@
+name: Publish 67 Cinema v0.1.1 unsigned preview
+
+on:
+  push:
+    branches: [release/publish-v0.1.1-preview]
+    paths: ['.github/workflows/publish-v0.1.1-preview.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-v0.1.1-preview
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'hjl20080421/67Cinema'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: '46836395961'
+      SOURCE_COMMIT: 542c5193aae2949f36ad77d59df9257f4cbaa3b3
+      PREVIEW_TAG: v0.1.1-unsigned.1
+    steps:
+      - name: Check the verified build and stable release
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" |
+            jq -e --arg sha "$SOURCE_COMMIT" '
+              .head_sha == $sha and .head_branch == "main" and .conclusion == "success"
+              and .path == ".github/workflows/installer-candidate.yml"'
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.1.0
+      - name: Download the verified candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: windows-installer-candidate
+          path: verified
+      - name: Check the exact release files
+        working-directory: verified
+        run: |
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 6
+          cat 67Cinema-Windows-x64-Offline-v0.1.1-SHA256.txt \
+            67Cinema-Windows-x64-Setup-v0.1.1-UNSIGNED-SHA256.txt \
+            67Cinema-mpv-corresponding-source-SHA256.txt | tr -d '\r' | sha256sum -c --strict
+          python3 - <<'PY'
+          import json
+          from zipfile import ZipFile
+          with ZipFile("67Cinema-Windows-x64-Offline-v0.1.1.zip") as archive:
+              names = archive.namelist()
+              assert all(name.rsplit("/", 1)[-1].lower() not in {"config.json", "tmdb-access.bin", "aria2.session"}
+                         for name in names)
+              config = json.loads(archive.read("67Cinema-Windows/app/config.example.json").decode("utf-8-sig"))
+              assert not any(config.get(key) for key in (
+                  "subhd_cookie", "tmdb_api_key", "tmdb_read_token", "tmdb_relay_url",
+                  "subdl_api_key", "deepseek_api_key", "aria2_rpc_secret",
+              ))
+          PY
+      - name: Stage and publish the unsigned preview
+        working-directory: verified
+        run: |
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          67影院 Windows x64 的未签名预发行版，用于安装验证和申请 SignPath。需要当前正式版可下载 [v0.1.0](https://github.com/hjl20080421/67Cinema/releases/tag/v0.1.0)。
+
+          - 下载 EXE 后双击安装，或解压 ZIP 后运行 `Setup-67Cinema.cmd`。mpv、aria2 和 Python 已随包提供，可离线安装。
+          - 原址升级会备份旧播放器，保留媒体、下载会话、播放进度和配置。
+          - 本预发行包提供公共片名目录，可在「关于 67影院」添加自己的 TMDB 凭据。已有配置会随原址升级保留。
+          - 下载栏同时提供每个文件的 SHA-256 校验值。mpv 和静态依赖的对应源码、版本清单及构建脚本在 `67Cinema-mpv-corresponding-source.tar.xz` 中，许可证随播放器提供。
+
+          [Windows 安装与升级验证](https://github.com/hjl20080421/67Cinema/actions/runs/46836395961) · [播放器构建记录](https://github.com/hjl20080421/67Cinema/actions/runs/46818333666) · [Code signing policy / 代码签名政策](https://github.com/hjl20080421/67Cinema/blob/542c5193aae2949f36ad77d59df9257f4cbaa3b3/CODE_SIGNING.md)
+          EOF
+          assets=(
+            67Cinema-Windows-x64-Offline-v0.1.1.zip
+            67Cinema-Windows-x64-Offline-v0.1.1-SHA256.txt
+            67Cinema-Windows-x64-Setup-v0.1.1-UNSIGNED.exe
+            67Cinema-Windows-x64-Setup-v0.1.1-UNSIGNED-SHA256.txt
+            67Cinema-mpv-corresponding-source.tar.xz
+            67Cinema-mpv-corresponding-source-SHA256.txt
+          )
+          if ! gh release view "$PREVIEW_TAG" --json isDraft,isPrerelease,targetCommitish > "$RUNNER_TEMP/release-state.json"; then
+            gh release create "$PREVIEW_TAG" --target "$SOURCE_COMMIT" --draft --prerelease --latest=false \
+              --title '67影院 Windows v0.1.1｜离线安装预览（未签名）' \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release view "$PREVIEW_TAG" --json isDraft,isPrerelease,targetCommitish > "$RUNNER_TEMP/release-state.json"
+          fi
+          jq -e --arg sha "$SOURCE_COMMIT" '.isDraft and .isPrerelease and .targetCommitish == $sha' \
+            "$RUNNER_TEMP/release-state.json"
+          if test "$(gh release view "$PREVIEW_TAG" --json assets --jq '.assets | length')" -eq 0; then
+            gh release upload "$PREVIEW_TAG" "${assets[@]}"
+          fi
+          gh release view "$PREVIEW_TAG" --json databaseId --jq .databaseId > "$RUNNER_TEMP/67cinema-release-id"
+          id="$(cat "$RUNNER_TEMP/67cinema-release-id")"
+          gh api "repos/$GH_REPO/releases/$id/assets" > "$RUNNER_TEMP/67cinema-release-assets.json"
+          jq -e 'length == 6' "$RUNNER_TEMP/67cinema-release-assets.json"
+          for file in "${assets[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            jq -e --arg file "$file" --arg digest "$digest" \
+              'any(.[]; .name == $file and .digest == $digest and .state == "uploaded")' \
+              "$RUNNER_TEMP/67cinema-release-assets.json"
+          done
+          gh release edit "$PREVIEW_TAG" --draft=false --prerelease --latest=false
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.1.0
