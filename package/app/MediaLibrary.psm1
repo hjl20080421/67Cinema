@@ -174,4 +174,5 @@ function Read-LibraryIndex {
     return @{ Shows = $shows; ByKey = $entries; ByPath = $byPath }
 }
 
-Export-ModuleMember -Function Get-VideoExtensions, Get-EpisodeInfo, Get-LibraryShows, Get-ShowEpisodes, Read-LibraryIndex
+Export-ModuleMember -Function Get-VideoExtensions, Get-EpisodeInfo, Get-EpisodeFolderSeason, Get-LibraryShows,
+    Get-ShowEpisodes, Read-LibraryIndex

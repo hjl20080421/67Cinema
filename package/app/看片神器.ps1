@@ -897,6 +897,18 @@ if ($SelfTest) {
     "SelfTest: 标题 = {0}" -f $ui.StatDlCount.Text
 "SelfTest: 未找到的控件 = [{0}]" -f ((@($ui.Keys | Where-Object { $null -eq $ui[$_] })) -join ",")
 try { Render-Search; "SelfTest: Render-Search OK, 子元素 {0}" -f $ui.PanelSearch.Children.Count } catch { "SelfTest: Render-Search 异常 -> {0}" -f $_.Exception.Message }
+    $ui.TabLib.IsChecked = $true
+    $deadline = [datetime]::UtcNow.AddSeconds(15)
+    while ($script:libraryIndexJob -and [datetime]::UtcNow -lt $deadline) {
+        [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [Windows.Threading.DispatcherPriority]::Background)
+        Start-Sleep -Milliseconds 30
+    }
+    if ($script:libraryIndexJob) { throw 'SelfTest: Library index timed out' }
+    if (-not $script:libraryIndex) { throw 'SelfTest: Library index did not load' }
+    $grid = $ui.PanelLib.Children | Where-Object { $_ -is [Windows.Controls.Primitives.UniformGrid] } | Select-Object -First 1
+    $cards = if ($grid) { $grid.Children.Count } else { 0 }
+    if ($cards -ne $script:libraryIndex.Shows.Count) { throw 'SelfTest: Library card count did not match the index' }
+    "SelfTest: Library cards = $cards"
     $win.Close()
     return
 }

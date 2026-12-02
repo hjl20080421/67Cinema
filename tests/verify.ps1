@@ -197,9 +197,16 @@ if ($upgraded.config_version -ne 1 -or $upgraded.legacy_extra_setting -ne 'keep'
 'PASS in-place upgrade preserves configuration, download session and viewing records.'
 
 $entryPath = Join-Path $paths.Destination $entry
+$movie = Join-Path $paths.Library '电影\测试电影'
+$season = Join-Path $paths.Library '美剧\测试剧\Season 01'
+[void][IO.Directory]::CreateDirectory($movie)
+[void][IO.Directory]::CreateDirectory($season)
+[IO.File]::WriteAllText((Join-Path $movie 'fixture.mp4'), 'fixture')
+[IO.File]::WriteAllText((Join-Path $season 'fixture.S01E01.mp4'), 'fixture')
 $engine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $application = & $engine -NoProfile -STA -ExecutionPolicy Bypass -File $entryPath -SelfTest
-if ($LASTEXITCODE -or -not ($application -match 'SelfTest:.*\[\]') -or -not ($application -match 'Render-Search OK')) {
+if ($LASTEXITCODE -or -not ($application -match 'SelfTest:.*\[\]') -or -not ($application -match 'Render-Search OK') -or
+    $application -notcontains 'SelfTest: Library cards = 2') {
     throw 'Application smoke test failed'
 }
-'PASS application XAML, named controls and search screen render after upgrade.'
+'PASS application XAML, search screen, movie card, and season card render after upgrade.'
