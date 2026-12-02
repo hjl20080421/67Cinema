@@ -1,9 +1,14 @@
 # Machine-specific configuration and credentials
 config.json
 tmdb-access.bin
+.gcm/
 .env
 .env.*
 *.log
+*.pfx
+*.p12
+*.pem
+*.key
 
 # Media, downloads, caches, and local state
 电影/
@@ -24,3 +29,10 @@ canceled-downloads.json
 
 # Release assets are attached to GitHub Releases
 *.zip
+*.exe
+*.7z
+*.mp4
+/dist/
+/downloaded/
+/package/dependencies/
+__pycache__/

@@ -1,0 +1,21 @@
+{
+  "config_version": 1,
+  "ui_language": "",
+  "library_root": "",
+  "download_dir": "",
+  "aria2_session_dir": "",
+  "aria2_rpc_port": 6800,
+  "aria2_rpc_secret": "",
+  "mpv_exe": "",
+  "aria2c": "",
+  "python": "",
+  "tmdb_api_key": "",
+  "tmdb_read_token": "",
+  "tmdb_relay_url": "",
+  "subdl_api_key": "",
+  "deepseek_api_key": "",
+  "subhd_cookie": "",
+  "subhd_cookie_date": "",
+  "require_subs": false,
+  "auto_subtitle": true
+}

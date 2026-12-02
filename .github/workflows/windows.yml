@@ -1,0 +1,49 @@
+name: Windows release checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build offline ZIP
+        run: python build.py
+      - name: Verify clean install, upgrade and app startup
+        shell: powershell
+        run: .\tests\verify.ps1
+      - name: Verify TMDB credential and fallback behavior
+        shell: powershell
+        run: .\tests\verify-tmdb.ps1
+      - name: Verify in-app release download
+        shell: powershell
+        run: .\tests\verify-updates.ps1
+      - name: Verify installer executable startup
+        shell: powershell
+        run: .\tests\verify-launcher.ps1
+      - name: Build installer executable for testing
+        shell: powershell
+        run: |
+          $zips = @(Get-ChildItem dist -Filter '*-Offline-v*.zip')
+          if ($zips.Count -ne 1) { throw 'Expected one installer ZIP.' }
+          .\setup\build-exe.ps1 -ReleaseZip $zips[0].FullName
+      - name: Verify upgrade from the published baseline
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem dist -Filter '*-Offline-v*.zip' | Select-Object -First 1
+          $setup = Get-ChildItem dist -Filter '*-UNSIGNED.exe' | Select-Object -First 1
+          if (-not $zip -or -not $setup) { throw 'Missing installer artifacts.' }
+          .\tests\verify-github-release.ps1 -CandidateZip $zip.FullName -CandidateSetup $setup.FullName
+      - name: Record candidate checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-candidate-checksums
+          path: dist/*-SHA256.txt
+          if-no-files-found: error

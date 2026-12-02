@@ -1,0 +1,32 @@
+67影院 v0.1.1 · 第三方组件
+
+本安装包使用下列上游 Windows x64 二进制。许可证文本位于 licenses 目录。
+
+mpv / FFmpeg / libplacebo
+
+二进制：shinchiro/mpv-winbuild-cmake 的 mpv-x86_64-20261111-git-bcde6b93cc.7z
+原包 SHA-256：f259b5fd4b5c395617c948a4fadcdf55bba1c5282fb7c13e88626b3f71072baf
+上游发布：https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261111
+构建脚本：https://github.com/shinchiro/mpv-winbuild-cmake/tree/bda10a2
+构建记录：https://github.com/shinchiro/mpv-winbuild-cmake/actions/runs/42927840447
+mpv 源码：https://codeload.github.com/mpv-player/mpv/tar.gz/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e
+FFmpeg 源码：https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/cd4e96eb3
+libplacebo 基础源码：https://codeload.github.com/haasn/libplacebo/tar.gz/c2cf6e7
+
+mpv 的版权声明见 mpv-Copyright.txt。构建脚本在启用 GPL 和 version3 的模式下编译 FFmpeg，
+且 mpv 和 libplacebo 使用多项静态依赖。libplacebo 二进制版本带有 dirty 标记。
+上面的源码入口覆盖已核对的上游版本。完整对应源码仍需核对实际参与静态链接的依赖版本、
+源码修改和构建记录。包中还包含 Microsoft 的应用本地 D3DCompiler DLL，其再分发来源待核对。
+
+aria2 1.37.0
+
+二进制：aria2-1.37.0-win-64bit-build1.zip
+发行页：https://github.com/aria2/aria2/releases/tag/release-1.37.0
+源码档案：https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz
+原包许可证见 aria2-COPYING.txt 和 aria2-LICENSE.OpenSSL.txt。
+
+Python 3.14.10
+
+二进制：官方 Windows embeddable package（amd64）
+发行与源码：https://www.python.org/downloads/release/python-31410/
+原包许可证及第三方声明见 Python-LICENSE.txt。
