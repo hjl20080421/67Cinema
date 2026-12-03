@@ -770,8 +770,9 @@ if ($SelfTest) {
     "SelfTest: 正在下载 {0} 条, 已完成 {1} 条, 已停止 {2} 条" -f $ui.PanelDl.Children.Count, $ui.PanelDone.Children.Count, $ui.PanelStop.Children.Count
     "SelfTest: 行引用缓存 {0} 条" -f $script:rowRefs.Count
     "SelfTest: 标题 = {0}" -f $ui.StatDlCount.Text
-"SelfTest: 未找到的控件 = [{0}]" -f ((@($ui.Keys | Where-Object { $null -eq $ui[$_] })) -join ",")
-try { Render-Search; "SelfTest: Render-Search OK, 子元素 {0}" -f $ui.PanelSearch.Children.Count } catch { "SelfTest: Render-Search 异常 -> {0}" -f $_.Exception.Message }
+    "SelfTest: 未找到的控件 = [{0}]" -f ((@($ui.Keys | Where-Object { $null -eq $ui[$_] })) -join ",")
+    Render-Search
+    "SelfTest: Render-Search OK, 子元素 {0}" -f $ui.PanelSearch.Children.Count
     $ui.TabLib.IsChecked = $true
     $deadline = [datetime]::UtcNow.AddSeconds(15)
     while ($script:libraryIndexJob -and [datetime]::UtcNow -lt $deadline) {
@@ -804,7 +805,13 @@ $win.Dispatcher.Add_UnhandledException({
 
 $win.Add_Loaded({
     $timer.Start()
-    try { Refresh-Ui -Fresh; Render-Search } catch { }
+    try {
+        Refresh-Ui -Fresh
+        Render-Search
+    } catch {
+        Add-DesktopDiagnostic 'ui.startup-error' -ThrottleSeconds 30
+        Set-UiNotice (Get-UiText '界面加载失败，请按 F5 重试。') 'danger' -Seconds 20
+    }
 })
 $win.Add_Closing({ Stop-Mpv -SkipLibraryRefresh })
 $win.Add_Closed({

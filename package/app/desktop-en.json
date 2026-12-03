@@ -36,6 +36,7 @@
   "补字幕": "Find subtitles",
   "操作出错：": "Action failed: ",
   "操作失败：": "Action failed: ",
+  "界面加载失败，请按 F5 重试。": "Could not load the interface. Press F5 to try again.",
   "查看": "Open",
   "查看季": "View seasons",
   "查看片源": "View sources",

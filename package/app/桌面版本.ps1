@@ -5,7 +5,7 @@ $script:diagnosticPath = $null
 $script:diagnosticLimit = 100
 $script:lastDiagnosticTime = @{}
 $script:diagnosticKinds = @(
-    'app.open', 'config.error', 'ui.error', 'search.error', 'update.available',
+    'app.open', 'config.error', 'ui.error', 'ui.startup-error', 'search.error', 'update.available',
     'update.current', 'update.error', 'tmdb.saved', 'tmdb.rejected',
     'search.tmdb-credential', 'search.tmdb-limited', 'search.tmdb-network',
     'library.index-error', 'library.poster-error', 'library.import-error',
