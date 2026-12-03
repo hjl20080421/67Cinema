@@ -1,4 +1,6 @@
-﻿# =====================================================================
+﻿Import-Module (Join-Path $PSScriptRoot 'SubtitlePreferences.psm1') -Scope Local
+
+# =====================================================================
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -173,11 +175,6 @@ function Start-Play {
     $Path = $media.FullName
     $subFile = Get-SelectedSubtitlePath $media
     $subtitleMode = (Get-VideoSubtitleRecord $media).Mode
-    $defaultSubtitle = $null
-    if (-not $subFile -and (-not $subtitleMode -or $subtitleMode -eq 'bilingual')) {
-        $bilingual = [IO.FileInfo]::new((Join-Path $media.DirectoryName ($media.BaseName + '.zh-Hans-en.srt')))
-        if ($bilingual.Exists -and $bilingual.Length -gt 0) { $defaultSubtitle = $bilingual.FullName }
-    }
     if (-not $MpvExe) {
         Add-DesktopDiagnostic 'player.start-error' -ThrottleSeconds 20
         $ui.FooterNote.Foreground = $brushes.danger
@@ -252,7 +249,7 @@ function Start-Play {
             "--script-opts=67gestures-time_ms=$doubleClickTime,67gestures-tolerance_x=$doubleClickX,67gestures-tolerance_y=$doubleClickY")
     }
     if ($paused) { $argList += '--pause=yes' }
-    $startupSubtitle = if ($subFile) { $subFile } else { $defaultSubtitle }
+    $startupSubtitle = $subFile
     if ($startupSubtitle) { $argList += "--sub-file=`"$startupSubtitle`"" }
     if ($muted) { $argList += '--mute=yes' }
     if (-not $showSubs) { $argList += '--sub-visibility=no' }
@@ -278,7 +275,7 @@ function Start-Play {
         Foreground = (Test-PlayerForeground); LastReply = [datetime]::UtcNow; LastMotion = [datetime]::UtcNow
         ResumeCheckAt = [datetime]::MaxValue; ResumeCheckUntil = [datetime]::MinValue
         WaitingForFrame = $false; RecoveryUsed = [bool]$RecoveryState
-        SubtitleTrackChecked = $false; LocalSubtitle = $subFile; DefaultSubtitle = $defaultSubtitle; SubtitleMode = $subtitleMode
+        SubtitleTrackChecked = $false; LocalSubtitle = $subFile; SubtitleMode = $subtitleMode
         AppliedSubMargin = 28; TargetSubMargin = 28; NextSubLayout = [datetime]::MinValue
     }
     try { $script:mpv.Watchdog = [MpvStatus]::Watch($pipeName, $proc.Id) } catch { }
@@ -905,34 +902,6 @@ function New-PlayerMenu {
     return $menu
 }
 
-function Get-SubtitleTrackForMode {
-    param([object[]]$Tracks, [string]$Mode)
-
-    $candidates = @($Tracks | Where-Object { $_.type -eq 'sub' -and -not $_.forced })
-    if ($Mode -eq 'original') {
-        return $candidates | Where-Object { -not $_.external } |
-            Sort-Object -Property @{ Expression = { [bool]$_.default }; Descending = $true }, id |
-            Select-Object -First 1
-    }
-    $matching = foreach ($track in $candidates) {
-        $lang = [string]$track.lang
-        $title = [string]$track.title
-        $stem = [IO.Path]::GetFileNameWithoutExtension([string]$track.'external-filename')
-        $bilingual = $stem -match '(?i)(?:^|[. _-])(?:zh-hans-en|chs-eng|chi-eng|zho-eng|bilingual)$' -or
-            $title -match '(?i)中英|简英|繁英|Chinese.*English|English.*Chinese|CHS.*ENG'
-        $chinese = $lang -match '(?i)^(zh(?:[-_].*)?|chi|zho|cmn)$' -or
-            $title -match '(?i)Simplified|Traditional|Mandarin|简中|簡中|简体|簡體|繁中|繁体|繁體|中文字幕' -or
-            $stem -match '(?i)(?:^|[. _-])(?:zh(?:-hans|-hant|-cn|-tw)?|chi|zho|chs|cht)$'
-        $english = $lang -match '(?i)^en(?:[-_].*)?$|^eng$' -or
-            $title -match '(?i)\bEnglish\b' -or $stem -match '(?i)(?:^|[. _-])(?:en(?:-us|-gb)?|eng)$'
-        if (($Mode -eq 'bilingual' -and $bilingual) -or
-            ($Mode -eq 'zh' -and $chinese -and -not $bilingual) -or
-            ($Mode -eq 'en' -and $english -and -not $bilingual -and -not $chinese)) { $track }
-    }
-    return $matching | Sort-Object -Property @{ Expression = { [bool]$_.external }; Descending = $true }, id |
-        Select-Object -First 1
-}
-
 function Select-PlayerSubtitleMode {
     param([string]$Mode)
 
@@ -955,16 +924,12 @@ function Update-EmbeddedSubtitleStatus {
     $playback.SubtitleTrackChecked = $true
     $path = $playback.File.FullName
     $inLibrary = $script:libraryIndex.ByPath -and $script:libraryIndex.ByPath.ContainsKey($path)
-    if (-not $inLibrary -and -not $playback.DefaultSubtitle -and -not $playback.SubtitleMode) { return }
     $tracks = @(Get-MpvProp 'track-list')
     if (!$tracks.Count -or !$tracks[0]) { $playback.SubtitleTrackChecked = $false; return }
     if (-not $playback.LocalSubtitle) {
         $track = if ($playback.SubtitleMode -in $script:subtitleModeLabels.Keys) {
             Get-SubtitleTrackForMode -Tracks $tracks -Mode $playback.SubtitleMode
-        } elseif ($playback.DefaultSubtitle) {
-            $tracks | Where-Object { $_.type -eq 'sub' -and $_.external -and
-                $_.'external-filename' -eq $playback.DefaultSubtitle } | Select-Object -First 1
-        }
+        } else { Get-AutomaticSubtitleTrack -Tracks $tracks }
         if ($track -and -not $track.selected) {
             $null = Invoke-Mpv (@{ command = @('set_property', 'sid', $track.id) } | ConvertTo-Json -Compress)
         }
@@ -1027,15 +992,21 @@ function Retry-PlayerSubtitle {
     $params = @{ ShowDir=$entry.Dir.FullName; Category=$entry.Category
         VideoPaths=@($script:mpv.File.FullName); FromPlayer=$true }
     if ($null -ne $entry.Season) { $params.Season = $entry.Season }
+    $params.AudioLanguage = Get-MpvProp 'current-tracks/audio/lang'
     if ($script:mpv.SubtitleMode -in @('zh','bilingual','en')) { $params.SubtitleMode = $script:mpv.SubtitleMode }
     Start-SubTask @params
 }
 
 function Add-MatchedPlayerSubtitle {
     param([string]$Mode)
+    if ($script:mpv.LocalSubtitle) { return }
     $tags = switch ($Mode) {
         'zh' { 'zh-Hans' }; 'bilingual' { 'zh-Hans-en' }; 'en' { 'en' }
-        default { 'zh-Hans-en'; 'zh-Hans' }
+        default {
+            $audio = Get-MpvProp 'current-tracks/audio/lang'
+            if ((Get-PreferredSubtitleMode $audio) -eq 'bilingual') { 'zh-Hans-en' }
+            'zh-Hans'
+        }
     }
     $file = $script:mpv.File
     foreach ($tag in $tags) {
@@ -1059,16 +1030,16 @@ function Get-PlayerSubtitleHint {
     if ($Tracks | Where-Object { $_.type -eq 'sub' -and -not $_.forced } | Select-Object -First 1) {
         return '可以切换下方可用字幕'
     }
-    if (-not $cfg.subhd_cookie -and (Get-PlayerSubtitleEntry)) { return '字幕站需要更新登录 Cookie' }
+    if (-not (Test-AssrtConfigured $cfg) -and (Get-PlayerSubtitleEntry)) { return '请配置 Assrt Token' }
     return '未检测到可用字幕'
 }
 
-function Open-PlayerSubtitleLogin {
+function Open-PlayerAssrtSettings {
     if (-not $script:mpv) { return }
-    $script:cookiePlayback = @{ Player=$script:mpv; Full=$script:playerFull }
+    $script:assrtPlayback = @{ Player=$script:mpv; Full=$script:playerFull }
     if ($script:playerFull) { Toggle-Full }
     $ui.VideoHost.Visibility = 'Hidden'
-    Show-CookiePanel
+    Show-AssrtPanel
 }
 
 function New-PlayerControls {
@@ -1138,7 +1109,7 @@ function New-PlayerControls {
     [void]$bar.SubtitleMenu.Items.Add($retry)
     $login = [Windows.Controls.MenuItem]::new()
     $login.Header = Get-UiText '字幕站登录'
-    $login.Add_Click({ Close-PlayerMenus; Open-PlayerSubtitleLogin })
+    $login.Add_Click({ Close-PlayerMenus; Open-PlayerAssrtSettings })
     [void]$bar.SubtitleMenu.Items.Add($login)
     $bar.Volume.ToolTip = (Get-UiText '音量') + ' (↑ / ↓)'
     $bar.Volume.Add_ValueChanged({
@@ -1266,10 +1237,10 @@ $ui.PlayerControls.Child = $script:windowControls.Root
 
 function Test-PlayerActive { return [bool]$script:mpv }
 
-function Restore-PlayerAfterCookiePanel {
-    if ($script:cookiePlayback) {
-        $restoreFull = $script:mpv -eq $script:cookiePlayback.Player -and $script:cookiePlayback.Full
-        $script:cookiePlayback = $null
+function Restore-PlayerAfterAssrtPanel {
+    if ($script:assrtPlayback) {
+        $restoreFull = $script:mpv -eq $script:assrtPlayback.Player -and $script:assrtPlayback.Full
+        $script:assrtPlayback = $null
         $ui.VideoHost.Visibility = 'Visible'
         if ($restoreFull -and -not $script:playerFull) { Toggle-Full }
     }

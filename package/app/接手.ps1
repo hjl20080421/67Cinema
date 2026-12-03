@@ -21,7 +21,7 @@ $cfg = Load-Config
 function Invoke-ImportedSubtitleChecks {
     param([string]$ShowName, [string]$ShowDir, [string]$Kind, [object[]]$Plan)
 
-    $worker = Join-Path $PSScriptRoot 'subhd字幕.ps1'
+    $worker = Join-Path $PSScriptRoot 'assrt字幕.ps1'
     $covered = 0
     $total = 0
     $seasons = @($Plan | Where-Object IsVideo | Group-Object Season | Sort-Object { [int]$_.Name })

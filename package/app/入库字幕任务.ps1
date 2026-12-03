@@ -22,7 +22,7 @@ function Start-ImportTask {
     try {
         $job = Start-LoggedScript -Path (Join-Path $ScriptDir '接手.ps1') -Arguments @{ Gid = $Gid; NonInteractive = $true }
         $job.Gid = $Gid
-        $job.CookieRevision = $script:cookieRevision
+        $job.AssrtRevision = $script:assrtRevision
         $script:imp = $job
         $script:imported[$Gid] = 'running'
         if (-not $Silent -and -not $script:subt) { $ui.LogBox.Clear() }
@@ -57,7 +57,7 @@ function Check-ImportTask {
         $text = Read-TaskLog $job -Final:$exited
         if (-not $exited) { return }
         $code = $job.Proc.ExitCode
-        Update-CookieSiteState -Text $text -Revision $job.CookieRevision
+        Update-AssrtSiteState -Text $text -Revision $job.AssrtRevision
         $script:imp = $null
         Close-LoggedScript $job
         $done = $false
@@ -103,7 +103,7 @@ function Get-KindFromCategory {
 
 function Start-SubTask {
     param([string]$ShowDir, [string]$Category, [int]$Season = -1, [string[]]$VideoPaths,
-        [ValidateSet('zh','bilingual','en')][string]$SubtitleMode, [switch]$FromPlayer)
+        [ValidateSet('zh','bilingual','en')][string]$SubtitleMode, [string]$AudioLanguage, [switch]$FromPlayer)
 
     if (-not $ShowDir -or -not (Test-Path -LiteralPath $ShowDir -PathType Container)) { return }
     if ($script:subt -or $script:imp) {
@@ -115,20 +115,21 @@ function Start-SubTask {
         Set-UiNotice (Get-UiText '识别季号后才能按季匹配字幕') 'warn'
         return
     }
-    $name = (Split-Path $ShowDir -Leaf) -replace '\s*\(\d{4}\)\s*$', ''
+    $name = Split-Path $ShowDir -Leaf
     try {
         $arguments = @{ ShowName = $name; ShowDir = $ShowDir; Kind = $kind; NonInteractive = $true }
         if ($VideoPaths.Count) { $arguments.VideoPaths = $VideoPaths }
         if ($SubtitleMode) { $arguments.SubtitleMode = $SubtitleMode }
+        if ($AudioLanguage) { $arguments.AudioLanguage = $AudioLanguage }
         if ($kind -ne 'movie') {
             $arguments.Season = $Season
             $arguments.LibrarySeason = $true
         }
-        $script:subt = Start-LoggedScript -Path (Join-Path $ScriptDir 'subhd字幕.ps1') -Arguments $arguments
+        $script:subt = Start-LoggedScript -Path (Join-Path $ScriptDir 'assrt字幕.ps1') -Arguments $arguments
         $script:subt.VideoPaths = $VideoPaths
         $script:subt.FromPlayer = [bool]$FromPlayer
         $script:subt.Mode = $SubtitleMode
-        $script:subt.CookieRevision = $script:cookieRevision
+        $script:subt.AssrtRevision = $script:assrtRevision
         $ui.LogBox.Clear()
         Append-Log ($(if ($script:uiLanguage -eq 'en') { "==== Finding subtitles for $name ====`r`n" } else { "==== 补字幕 $name ====`r`n" }))
         if (-not $FromPlayer) { Show-Log (Get-UiText '字幕设置') }
@@ -149,7 +150,7 @@ function Check-SubTask {
     $text = Read-TaskLog $job -Final:$exited
     if (-not $exited) { return }
     $code = $job.Proc.ExitCode
-    Update-CookieSiteState -Text $text -Revision $job.CookieRevision
+    Update-AssrtSiteState -Text $text -Revision $job.AssrtRevision
     $errorText = Get-LoggedScriptText $job.Err -Final
     $script:subt = $null
     Close-LoggedScript $job

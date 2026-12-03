@@ -125,7 +125,7 @@ foreach($name in 'mpv\mpv.exe','aria2\aria2c.exe','python\python.exe') {
 }
 $configPath = Join-Path $paths.Destination 'config.json'
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-if ($config.library_root -ne $paths.Library -or $config.download_dir -ne $paths.Downloads -or $config.subhd_cookie) {
+if ($config.library_root -ne $paths.Library -or $config.download_dir -ne $paths.Downloads -or $config.assrt_token -or $config.subhd_cookie) {
     throw 'Local defaults were not generated correctly'
 }
 'PASS empty-folder offline install, app hash, folders, and all three installed executables.'

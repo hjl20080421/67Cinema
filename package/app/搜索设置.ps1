@@ -1,7 +1,7 @@
 ﻿function Show-SetupReminder {
-    $needSubhd = [string]::IsNullOrWhiteSpace($cfg.subhd_cookie)
-    $ui.SetupReminderOverlay.Visibility = if ($needSubhd) { 'Visible' } else { 'Collapsed' }
-    if ($needSubhd) { [void]$ui.SetupReminderLater.Focus() }
+    $needAssrt = -not (Test-AssrtConfigured $cfg)
+    $ui.SetupReminderOverlay.Visibility = if ($needAssrt) { 'Visible' } else { 'Collapsed' }
+    if ($needAssrt) { [void]$ui.SetupReminderLater.Focus() }
 }
 
 function Close-SetupReminder {
@@ -10,4 +10,4 @@ function Close-SetupReminder {
 }
 
 $ui.SetupReminderLater.Add_Click({ Close-SetupReminder })
-$ui.SetupReminderSubhd.Add_Click({ Close-SetupReminder; Show-CookiePanel })
+$ui.SetupReminderAssrt.Add_Click({ Close-SetupReminder; Show-AssrtPanel })

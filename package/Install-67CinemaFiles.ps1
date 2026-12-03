@@ -209,7 +209,7 @@ try {
 
     Write-Progress -Activity '67 Cinema Setup' -Status '正在准备 67影院文件 / Preparing application files' -PercentComplete 80
     $required = @('SettingsStore.psm1','FilePaths.psm1','MediaLibrary.psm1','DownloadService.psm1','PlaybackHistory.psm1',
-        'SearchSession.psm1','TitleCatalog.psm1','public-title-aliases.json')
+        'SearchSession.psm1','TitleCatalog.psm1','SubtitlePreferences.psm1','public-title-aliases.json')
     foreach ($name in $required) {
         if (-not [IO.File]::Exists((Join-Path $payload $name))) {
             throw "安装包缺少程序模块或数据。 / Missing application module: $name"

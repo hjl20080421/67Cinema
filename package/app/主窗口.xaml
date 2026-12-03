@@ -429,7 +429,7 @@
             <TextBlock x:Name="RpcText" Text="下载引擎待机" FontSize="11" Foreground="{StaticResource Muted}" Margin="7,0,0,0" VerticalAlignment="Center"/>
             <ToggleButton x:Name="AutoImport" Style="{StaticResource Pill}" Content="下载完自动入库" IsChecked="True" Margin="14,0,0,0"/>
             <Button x:Name="BtnLog" Content="日志" Style="{StaticResource RowBtn}" MinHeight="27" FontSize="11" Padding="8,2" Margin="8,0,0,0"/>
-            <Button x:Name="BtnCookie" Content="字幕 Cookie" Style="{StaticResource RowBtn}" MinHeight="27" FontSize="11" Padding="8,2" Margin="8,0,0,0"/>
+            <Button x:Name="BtnAssrt" Content="Assrt 字幕" Style="{StaticResource RowBtn}" MinHeight="27" FontSize="11" Padding="8,2" Margin="8,0,0,0"/>
           </StackPanel>
           <TextBlock x:Name="FooterNote" FontSize="11" Foreground="{StaticResource Muted}" TextAlignment="Right" TextTrimming="CharacterEllipsis"
                      Margin="14,0,0,0" VerticalAlignment="Center" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
@@ -466,11 +466,11 @@
         <Border Style="{StaticResource Dialog}" Width="512" HorizontalAlignment="Center" VerticalAlignment="Center">
           <StackPanel KeyboardNavigation.TabNavigation="Cycle">
             <TextBlock Text="配置建议" Style="{StaticResource DialogTitle}"/>
-            <DockPanel x:Name="SetupReminderSubhdCard" Margin="0,15,0,0">
-              <Button x:Name="SetupReminderSubhd" DockPanel.Dock="Right" Content="配置中文字幕" Style="{StaticResource RowBtn}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            <DockPanel x:Name="SetupReminderAssrtCard" Margin="0,15,0,0">
+              <Button x:Name="SetupReminderAssrt" DockPanel.Dock="Right" Content="配置中文字幕" Style="{StaticResource RowBtn}" VerticalAlignment="Center" Margin="12,0,0,0"/>
               <StackPanel>
-                <TextBlock Text="SubHD 中文字幕" FontWeight="SemiBold"/>
-                <TextBlock Text="配置后可尝试匹配更多中文字幕。未配置时，部分影片可能缺少中文字幕。" Margin="0,4,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                <TextBlock Text="Assrt 中文字幕" FontWeight="SemiBold"/>
+                <TextBlock Text="配置个人 Assrt Token 后可在线查找中文字幕。" Margin="0,4,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
               </StackPanel>
             </DockPanel>
             <Button x:Name="SetupReminderLater" Content="稍后" Style="{StaticResource PrimaryBtn}" HorizontalAlignment="Right" Margin="0,17,0,0" Padding="19,5"/>
@@ -491,6 +491,7 @@
                   <Setter Property="FontSize" Value="13"/>
                 </Style>
               </UniformGrid.Resources>
+              <RadioButton x:Name="SubtitleChoiceAuto" GroupName="SubtitleChoice" Content="自动（按音轨）" Margin="0,0,4,4"/>
               <RadioButton x:Name="SubtitleChoiceZh" GroupName="SubtitleChoice" Content="中文字幕" Margin="0,0,4,4"/>
               <RadioButton x:Name="SubtitleChoiceBilingual" GroupName="SubtitleChoice" Content="中英双语字幕" Margin="4,0,0,4"/>
               <RadioButton x:Name="SubtitleChoiceEn" GroupName="SubtitleChoice" Content="英语字幕" Margin="0,4,4,0"/>
@@ -498,8 +499,8 @@
             </UniformGrid>
             <TextBlock x:Name="SubtitleChoiceHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
             <DockPanel Margin="0,12,0,0">
-              <Button x:Name="SubtitleChoiceCookie" DockPanel.Dock="Right" Content="配置 SubHD Cookie" Style="{StaticResource RowBtn}" Margin="10,0,0,0"/>
-              <TextBlock Text="配置 SubHD Cookie 后可查找更多字幕资源。本地和原片字幕可直接使用。" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+              <Button x:Name="SubtitleChoiceAssrt" DockPanel.Dock="Right" Content="配置 Assrt Token" Style="{StaticResource RowBtn}" Margin="10,0,0,0"/>
+              <TextBlock Text="字幕服务由 assrt.net 提供。本地和内嵌字幕可直接使用。" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
             </DockPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,17,0,0">
               <Button x:Name="SubtitleChoiceClose" Content="取消" Style="{StaticResource RowBtn}" Padding="15,5" Margin="0,0,8,0"/>
@@ -510,30 +511,24 @@
         </Border>
       </Grid>
 
-      <Grid x:Name="CookieOverlay" Grid.RowSpan="3" Background="#D014121A" Visibility="Collapsed">
+      <Grid x:Name="AssrtOverlay" Grid.RowSpan="3" Background="#D014121A" Visibility="Collapsed">
         <Border Style="{StaticResource Dialog}" Width="640" HorizontalAlignment="Center" VerticalAlignment="Center">
           <StackPanel>
             <DockPanel>
-              <TextBlock x:Name="CookieTutorialHost" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13">
-                <Hyperlink x:Name="CookieTutorial" Foreground="{StaticResource Acid}" Cursor="Hand"
-                           AutomationProperties.Name="观看视频教程" AutomationProperties.AutomationId="CookieTutorial">
-                  <Run Text="观看视频教程"/>
-                </Hyperlink>
-              </TextBlock>
-              <TextBlock Text="字幕站登录" Style="{StaticResource DialogTitle}"/>
+              <TextBlock Text="Assrt 字幕设置" Style="{StaticResource DialogTitle}"/>
             </DockPanel>
             <ScrollViewer Margin="0,12,0,0" MaxHeight="286" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <TextBlock x:Name="CookieHelp" Margin="0,0,8,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" LineHeight="21" FontSize="12"/>
+              <TextBlock x:Name="AssrtHelp" Margin="0,0,8,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" LineHeight="21" FontSize="12"/>
             </ScrollViewer>
-            <TextBlock Text="在此粘贴 Cookie" Margin="0,12,0,4" Foreground="{StaticResource Paper}" FontSize="12"/>
-            <PasswordBox x:Name="CookieBox" Height="38" Background="{StaticResource Base}"
+            <TextBlock Text="在此粘贴 Assrt Token" Margin="0,12,0,4" Foreground="{StaticResource Paper}" FontSize="12"/>
+            <PasswordBox x:Name="AssrtBox" Height="38" Background="{StaticResource Base}"
                      Foreground="{StaticResource Paper}" CaretBrush="{StaticResource Acid}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                     Padding="10,8" FontFamily="Consolas" FontSize="12" AutomationProperties.Name="字幕 Cookie"/>
+                     Padding="10,8" FontFamily="Consolas" FontSize="12" AutomationProperties.Name="Assrt 字幕"/>
             <DockPanel Margin="0,17,0,0">
-              <Button x:Name="CookieOpenSite" DockPanel.Dock="Left" Content="打开 SubHD" Style="{StaticResource RowBtn}" Padding="18,5"/>
+              <Button x:Name="AssrtOpenSite" DockPanel.Dock="Left" Content="打开 Assrt" Style="{StaticResource RowBtn}" Padding="18,5"/>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <Button x:Name="CookieCancel" Content="取消" Style="{StaticResource RowBtn}" Padding="18,5" Margin="0,0,8,0"/>
-              <Button x:Name="CookieSave" Content="保存" Style="{StaticResource PrimaryBtn}" Padding="18,5"/>
+              <Button x:Name="AssrtCancel" Content="取消" Style="{StaticResource RowBtn}" Padding="18,5" Margin="0,0,8,0"/>
+              <Button x:Name="AssrtSave" Content="保存" Style="{StaticResource PrimaryBtn}" Padding="18,5"/>
               </StackPanel>
             </DockPanel>
           </StackPanel>

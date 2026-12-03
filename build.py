@@ -29,7 +29,7 @@ TOOLS = {
 }
 PUBLIC_SETTINGS = {
     "tmdb_api_key", "tmdb_read_token", "tmdb_relay_url", "subdl_api_key",
-    "deepseek_api_key", "subhd_cookie", "aria2_rpc_secret",
+    "deepseek_api_key", "subhd_cookie", "assrt_token", "aria2_rpc_secret",
 }
 TEXT_EXTENSIONS = {".ps1", ".psm1", ".xaml", ".json", ".py", ".cs", ".lua", ".conf", ".md", ".txt", ".cmd"}
 

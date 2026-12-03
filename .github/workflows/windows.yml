@@ -22,6 +22,8 @@ jobs:
       - name: Verify Windows module boundaries
         shell: powershell
         run: .\tests\verify-architecture.ps1
+      - name: Verify Assrt subtitle matching and authorization boundaries
+        run: python tests/verify-assrt.py
       - name: Build offline ZIP
         run: python build.py
       - name: Reproduce the offline ZIP

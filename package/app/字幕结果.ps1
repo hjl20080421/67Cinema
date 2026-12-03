@@ -29,6 +29,9 @@ function Get-SubtitleTaskResult {
 function Get-SubtitleMissingReason {
     param([string]$Message)
     switch -Regex ($Message) {
+        'Assrt Token 无效' { return 'Assrt Token 无效，请重新配置' }
+        '请配置 Assrt Token' { return '请配置 Assrt Token' }
+        'Assrt 请求过于频繁' { return 'Assrt 请求过于频繁，请稍后重试' }
         '微信' { return '字幕站要求微信验证' }
         '访问被拒|HTTP 403' { return '字幕站拒绝访问，请在浏览器检查' }
         'Cookie|拒绝了登录' { return '字幕站需要更新登录 Cookie' }
@@ -56,7 +59,7 @@ function Write-SubtitleSiteState([string]$State) {
 }
 
 function Read-SubtitleSiteState([string]$Text) {
-    $last = [regex]::Matches($Text, '(?m)^67CINEMA_SUBTITLE_SITE (ready|login|verification|blocked|connection|unconfirmed)\r?$') |
+    $last = [regex]::Matches($Text, '(?m)^67CINEMA_SUBTITLE_SITE (ready|login|missing|limit|connection)\r?$') |
         Select-Object -Last 1
     if ($last) { return $last.Groups[1].Value }
 }

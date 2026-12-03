@@ -22,6 +22,23 @@ function Save-Config($cfg) {
     Write-AtomicJson -Path $ConfigPath -Value $cfg
 }
 
+function Test-AssrtConfigured {
+    param($Config)
+    $token = [string]$Config.assrt_token
+    if ([string]::IsNullOrWhiteSpace($token)) { $token = [string]$env:ASSRT_TOKEN }
+    return ($token.Trim() -cmatch '^[a-zA-Z0-9]{32}$')
+}
+
+function Set-AssrtToken {
+    param([string]$Token)
+    $value = $Token.Trim()
+    if ($value -cnotmatch '^[a-zA-Z0-9]{32}$') { throw 'Assrt Token 格式不正确' }
+    $latest = Load-Config
+    $latest.assrt_token = $value
+    Save-Config $latest
+    return $latest
+}
+
 function Set-DownloadDirectory {
     param([Parameter(Mandatory)][string]$Directory)
 

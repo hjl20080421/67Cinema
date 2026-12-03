@@ -5,7 +5,7 @@
 $script:tmdbNoticesShown = @{}
 function Show-TmdbCredentialIssue([string]$Source) {
     if ($script:tmdbNoticesShown[$Source] -or $script:mpv -or
-        $ui.CookieOverlay.Visibility -eq 'Visible' -or $ui.ConfirmOverlay.Visibility -eq 'Visible') { return }
+        $ui.AssrtOverlay.Visibility -eq 'Visible' -or $ui.ConfirmOverlay.Visibility -eq 'Visible') { return }
 
     $message = if ($Source -eq 'bundled') {
         '内置 TMDB Key 已失效。当前可用公共目录继续搜索，建议创建自己的 TMDB 账号并申请 API Key。'

@@ -14,8 +14,7 @@
   "tmdb_relay_url": "",
   "subdl_api_key": "",
   "deepseek_api_key": "",
-  "subhd_cookie": "",
-  "subhd_cookie_date": "",
+  "assrt_token": "",
   "require_subs": false,
   "auto_subtitle": true
 }

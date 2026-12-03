@@ -26,8 +26,7 @@
         python          = ''
         max_results     = 8
         auto_subtitle   = $true
-        subhd_cookie    = ''
-        subhd_cookie_date = ''
+        assrt_token     = ''
         aria2_rpc_port  = 6800
     }
 }

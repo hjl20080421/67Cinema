@@ -134,17 +134,17 @@ foreach ($n in @('TitleBar', 'TitleLogo', 'BtnRefresh', 'BtnFolder', 'BtnDownloa
         'TabDl', 'TabPaused', 'TabDone', 'TabFailed', 'TabStop', 'TabSearch', 'TabLib', 'TabProfile',
         'ScrollProfile', 'ViewingToday', 'ViewingWeek', 'ViewingAll', 'ViewingCompleted', 'ViewingChart', 'ViewingRecent', 'ViewingRecentEmpty',
         'ScrollDl', 'ScrollPaused', 'ScrollDone', 'ScrollFailed', 'ScrollStop', 'PanelDl', 'PanelPaused', 'PanelDone', 'PanelFailed', 'PanelStop', 'ScrollSearch', 'PanelSearch', 'ScrollLib', 'PanelLib', 'SearchBar', 'SearchBox', 'SearchHint', 'SearchGo', 'SearchSourceText',
-        'SetupReminderOverlay', 'SetupReminderSubhd', 'SetupReminderLater',
+        'SetupReminderOverlay', 'SetupReminderAssrt', 'SetupReminderLater',
         'SearchAll', 'SearchMovies', 'SearchSeries', 'SearchAnime', 'SourceResolutionBar', 'ResolutionAll', 'Resolution1080', 'Resolution4k',
-        'RpcDot', 'RpcText', 'FooterNote', 'AutoImport', 'BtnLog', 'BtnCookie', 'BtnLanguage',
+        'RpcDot', 'RpcText', 'FooterNote', 'AutoImport', 'BtnLog', 'BtnAssrt', 'BtnLanguage',
         'LogOverlay', 'LogBox', 'LogTitle', 'LogClose',
         'BtnAbout', 'AboutOverlay', 'AboutBrand', 'TmdbCreditLogo', 'AboutTmdbSite', 'AboutClose', 'AboutVersion', 'AboutCheckUpdate', 'AboutReleasePage', 'AboutStatus',
         'AboutDownload', 'AboutDownloadProgress', 'AboutDownloadCancel',
         'AboutTmdbSetup', 'AboutTmdbCredential', 'AboutTmdbSave', 'AboutTmdbWarning', 'AboutExportLog',
-        'SubtitleChoiceOverlay', 'SubtitleChoiceTitle', 'SubtitleChoiceZh', 'SubtitleChoiceBilingual',
-        'SubtitleChoiceEn', 'SubtitleChoiceOriginal', 'SubtitleChoiceHint', 'SubtitleChoiceCookie',
+        'SubtitleChoiceOverlay', 'SubtitleChoiceTitle', 'SubtitleChoiceAuto', 'SubtitleChoiceZh', 'SubtitleChoiceBilingual',
+        'SubtitleChoiceEn', 'SubtitleChoiceOriginal', 'SubtitleChoiceHint', 'SubtitleChoiceAssrt',
         'SubtitleChoiceClose', 'SubtitleChoiceApply', 'SubtitleChoiceFind',
-        'CookieOverlay', 'CookieBox', 'CookieHelp', 'CookieSave', 'CookieCancel', 'CookieOpenSite', 'CookieTutorialHost', 'CookieTutorial',
+        'AssrtOverlay', 'AssrtBox', 'AssrtHelp', 'AssrtSave', 'AssrtCancel', 'AssrtOpenSite',
         'PlayerOverlay', 'PlayerHeaderHost', 'PlayerHeader', 'PlayerTitle', 'PlayerClose', 'PlayerMin', 'PlayerExitApp',
         'VideoHost', 'PlayerControls', 'RowPlayerTitle', 'RowPlayerCtrl',
         'ConfirmOverlay', 'ConfirmTitle', 'ConfirmText', 'ConfirmOk', 'ConfirmCancel')) {
@@ -331,124 +331,7 @@ function Show-Confirm {
 . (Join-Path $ScriptDir '搜索界面.ps1')
 . (Join-Path $ScriptDir '搜索设置.ps1')
 
-function Get-CookieSavedDate {
-    $date = [datetime]::MinValue
-    $culture = [Globalization.CultureInfo]::InvariantCulture
-    if ([datetime]::TryParseExact([string]$cfg.subhd_cookie_date, 'yyyy-MM-dd', $culture,
-            [Globalization.DateTimeStyles]::None, [ref]$date)) {
-        return $date.ToString('yyyy-MM-dd', $culture)
-    }
-}
-
-$script:cookieRevision = 0
-$script:cookieSiteState = ''
-$script:cookieSiteCheckedAt = $null
-
-function Get-CookieSiteLabel {
-    if (!$cfg.subhd_cookie) { return '字幕站：未设置' }
-    switch ($script:cookieSiteState) {
-        'ready' { return '字幕站：取字幕成功' }
-        'login' { return '字幕站：需重新登录' }
-        'verification' { return '字幕站：需微信验证' }
-        'blocked' { return '字幕站：访问被拒' }
-        'connection' { return '字幕站：连接异常' }
-        'unconfirmed' { return '字幕站：下载未确认' }
-        default { return '字幕站：待实际验证' }
-    }
-}
-
-function Update-CookieSiteState {
-    param([string]$Text, [int]$Revision)
-    if ($Revision -ne $script:cookieRevision) { return }
-    $state = Read-SubtitleSiteState $Text
-    if ($state) {
-        $script:cookieSiteState = $state
-        $script:cookieSiteCheckedAt = Get-Date
-        Update-CookieUi
-    }
-}
-
-function Get-CookieStatusText {
-    if (-not $cfg.subhd_cookie) { return (Get-UiText '尚未设置 Cookie。设置后可用它从 SubHD 下载字幕。') }
-    $savedDate = Get-CookieSavedDate
-    $savedText = if ($savedDate) { $(if ($script:uiLanguage -eq 'en') { "Saved on this device on $savedDate." } else { "本机保存日期为 $savedDate。" }) } else { (Get-UiText '这份 Cookie 没有保存日期记录。') }
-    $report = if ($script:cookieSiteCheckedAt) {
-        (Get-UiText '最近一次站点反馈（{0}） · {1}') -f $script:cookieSiteCheckedAt.ToString('HH:mm'), (Get-UiText (Get-CookieSiteLabel))
-    } else { Get-UiText '保存日期不代表到期时间，状态会在实际取字幕后更新。' }
-    return "$savedText`r`n$report"
-}
-
-function Update-CookieUi {
-    $ui.BtnCookie.Content = Get-UiText (Get-CookieSiteLabel)
-    $tone = if ($cfg.subhd_cookie -and $script:cookieSiteState -in @('','ready')) { $brushes.accent } else { $brushes.warn }
-    $ui.BtnCookie.Foreground = $tone
-    $ui.BtnCookie.BorderBrush = $tone
-    $ui.BtnCookie.ToolTip = Get-CookieStatusText
-}
-
-function Get-CookieGuide {
-    return @(
-        (Get-UiText '配置 SubHD 后可尝试匹配更多中文字幕。未配置时，部分影片可能缺少中文字幕。')
-        (Get-UiText 'SubHD 的微信下载验证通常在同一浏览器保留约 30 天。站点再次要求验证时，重新登录或完成微信验证，再复制新的 Cookie。')
-        ''
-        (Get-UiText '在 Edge 或 Chrome 中更新 SubHD Cookie')
-        (Get-UiText '1. 打开 subhd.tv 的一个字幕详情页并登录。点一次「下载字幕文件」。如果弹出微信验证，就按页面提示完成。等下载解锁后，保持在同一个浏览器的字幕页，按 F12 打开开发者工具。')
-        (Get-UiText '2. 切到「网络 / Network」，勾选「禁用缓存 / Disable cache」，按 Ctrl+R 刷新。等页面加载完成，网络慢时可能要等约一分钟。')
-        (Get-UiText '3. 点「文档 / Doc」，点击左侧请求列表加载出来的第一行。在右侧「标头 / Headers」的「常规 / General」里，确认请求 URL 和地址栏一致。')
-        (Get-UiText '4. 往下找到「请求标头 / Request Headers」，复制 Cookie 右侧的完整值，包括自动换行的部分。只复制这一项。响应标头里的 Set-Cookie 是另一项。')
-        (Get-UiText '5. 回到 67影院，将内容粘贴到「在此粘贴 Cookie」输入框，点「保存」，再回「字幕设置」点「查找字幕」。')
-    ) -join "`r`n"
-}
-
-function Show-CookiePanel {
-    $ui.CookieHelp.Text = ((Get-CookieStatusText), (Get-CookieGuide) -join "`r`n`r`n")
-    $ui.CookieBox.Clear()
-    $ui.CookieOverlay.Visibility = 'Visible'
-    try { $ui.CookieBox.Focus() | Out-Null } catch { }
-}
-
-function Open-CookieTutorial {
-    $path = Join-Path $ScriptDir '67影院 SubHD 字幕登录视频教程.mp4'
-    if (-not [IO.File]::Exists($path)) {
-        [void][Windows.MessageBox]::Show($win, (Get-UiText '找不到本地字幕教程，请重新安装更新包。'), (Get-UiText '观看视频教程'))
-        return
-    }
-    if ($MpvExe -and [IO.File]::Exists($MpvExe)) {
-        try {
-            Start-Process -FilePath $MpvExe -ArgumentList @('--no-config', '--', ('"{0}"' -f $path)) -ErrorAction Stop
-            return
-        } catch { }
-    }
-    try {
-        Start-Process -FilePath $path -ErrorAction Stop
-    } catch {
-        [void][Windows.MessageBox]::Show($win, (Get-UiText '无法打开视频教程，请检查本机播放器。'), (Get-UiText '观看视频教程'))
-    }
-}
-
-function Close-CookiePanel {
-    $ui.CookieBox.Clear()
-    $ui.CookieOverlay.Visibility = 'Collapsed'
-    Restore-PlayerAfterCookiePanel
-}
-
-function Save-CookieValue {
-    $value = $ui.CookieBox.Password
-    if ([string]::IsNullOrWhiteSpace($value)) { Set-UiNotice (Get-UiText '请先粘贴 Cookie') 'warn'; return }
-    try {
-        $script:cfg = Set-SubtitleCookie $value
-        $script:cookieRevision++
-        $script:cookieSiteState = ''
-        $script:cookieSiteCheckedAt = $null
-        Close-CookiePanel
-        Update-CookieUi
-        Set-UiNotice (Get-UiText '已保存字幕 Cookie') 'success'
-    } catch {
-        $message = if ($_.Exception.Message -eq 'Cookie 格式不正确') { 'Cookie 格式不正确' } else { '无法保存字幕站设置' }
-        $ui.CookieHelp.Text = (Get-UiText $message) + "`r`n`r`n" + (Get-CookieGuide)
-        Set-UiNotice (Get-UiText $message) 'danger'
-    }
-}
+. (Join-Path $ScriptDir 'AssrtSettings.ps1')
 
 function Show-Log {
     param([string]$Title = (Get-UiText '任务日志'))
@@ -519,7 +402,6 @@ $ui.BtnDownloadDirectory.Add_Click({
 })
 $ui.BtnLog.Add_Click({ Show-Log })
 $ui.LogClose.Add_Click({ $ui.LogOverlay.Visibility = 'Collapsed' })
-$ui.BtnCookie.Add_Click({ Show-CookiePanel })
 function Show-About {
     param([switch]$FocusCredential)
 
@@ -551,13 +433,6 @@ $ui.BtnLanguage.Add_Click({
         }
     } catch { Set-UiNotice ((Get-UiText '无法保存界面语言：') + $_.Exception.Message) 'danger' }
 })
-$ui.CookieSave.Add_Click({ Save-CookieValue })
-$ui.CookieCancel.Add_Click({ Close-CookiePanel })
-$ui.CookieOpenSite.Add_Click({ Start-Process 'https://subhd.tv/' })
-$ui.CookieTutorial.Add_Click({ Open-CookieTutorial })
-if (-not [IO.File]::Exists((Join-Path $ScriptDir '67影院 SubHD 字幕登录视频教程.mp4'))) {
-    $ui.CookieTutorialHost.Visibility = 'Collapsed'
-}
 $ui.ConfirmCancel.Add_Click({
         $script:pendingConfirm = $null
         $script:pendingTarget = $null
@@ -610,7 +485,7 @@ function Invoke-DesktopBack {
         $script:pendingConfirm = $null
         $script:pendingTarget = $null
     } elseif ($ui.LogOverlay.Visibility -eq 'Visible') { $ui.LogOverlay.Visibility = 'Collapsed' }
-    elseif ($ui.CookieOverlay.Visibility -eq 'Visible') { Close-CookiePanel }
+    elseif ($ui.AssrtOverlay.Visibility -eq 'Visible') { Close-AssrtPanel }
     elseif ($ui.SubtitleChoiceOverlay.Visibility -eq 'Visible') { Close-SubtitleChoice }
     elseif ($ui.AboutOverlay.Visibility -eq 'Visible') { $ui.AboutOverlay.Visibility = 'Collapsed' }
     elseif ($ui.SetupReminderOverlay.Visibility -eq 'Visible') { Close-SetupReminder }

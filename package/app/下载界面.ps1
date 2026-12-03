@@ -540,7 +540,7 @@ function Update-TaskLists {
         $ui.RpcText.Text = if ($AllRaw.Count) { (Get-UiText '下载引擎未响应 · 显示上次任务') } else { (Get-UiText '下载引擎未响应，可刷新重试') }
     }
     $ui.RpcText.ToolTip = $script:lastErr
-    Update-CookieUi
+    Update-AssrtUi
     if ((Get-Date) -lt $script:noticeUntil) { return }
     if ($script:imp) {
         $ui.FooterNote.Text = (Get-UiText '正在入库…  点右下「日志」看进度')

@@ -39,12 +39,15 @@ MediaLibrary.psm1
 PlaybackHistory.psm1
 SearchSession.psm1
 SettingsStore.psm1
+SubtitlePreferences.psm1
 TitleCatalog.psm1
 make-nfo.py
 normalize_subs.py
 player-gestures.lua
 public-title-aliases.json
 Start-67Cinema.cmd
-subhd字幕.ps1
+assrt字幕.ps1
+assrt_subtitles.py
+AssrtSettings.ps1
 tmdb-logo.png
 version.txt
