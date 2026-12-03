@@ -52,14 +52,16 @@ jobs:
       - name: Check the player build result
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFIED_MPV_RECIPE: '10e32a81adf72d01b68488c8a3fba7725ea1392c'
         shell: pwsh
         run: |
           if ($env:MPV_RUN -notmatch '^\d+$') { throw 'Expected a GitHub Actions run ID.' }
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:MPV_RUN" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or
-              $run.path -ne '.github/workflows/mpv.yml' -or
-              $run.head_branch -ne 'release/mpv-source-complete') {
+          if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.path -ne '.github/workflows/mpv.yml') {
             throw 'Expected a successful player source build in this repository.'
+          }
+          if ($run.head_branch -ne 'release/mpv-source-complete' -and $run.head_sha -cne $env:VERIFIED_MPV_RECIPE) {
+            throw 'The player must come from the dedicated build branch or the verified independent build recipe.'
           }
       - name: Fetch the player and checksums
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c

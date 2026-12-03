@@ -1,12 +1,12 @@
 name: Compare independent mpv builds
 
 on:
-  workflow_run:
-    workflows: [Build mpv from pinned source]
-    branches: [verify/mpv-rebuild-46818333666]
-    types: [completed]
   workflow_dispatch:
     inputs:
+      reference_run:
+        description: Successful reference build from the pinned mpv recipe
+        type: string
+        required: true
       rebuild_run:
         description: Successful independent build from the reference commit
         type: string
@@ -18,20 +18,20 @@ permissions:
 
 jobs:
   compare:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2025
     timeout-minutes: 15
     env:
-      REFERENCE_RUN: '46818333666'
-      REBUILD_RUN: ${{ inputs.rebuild_run || github.event.workflow_run.id }}
+      REFERENCE_RUN: ${{ inputs.reference_run }}
+      REBUILD_RUN: ${{ inputs.rebuild_run }}
     steps:
       - name: Verify both runs used the same player recipe commit
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:REBUILD_RUN -notmatch '^\d+$' -or $env:REBUILD_RUN -eq $env:REFERENCE_RUN) {
-            throw 'Choose a different mpv build run.'
+          if ($env:REFERENCE_RUN -notmatch '^\d+$' -or $env:REBUILD_RUN -notmatch '^\d+$' -or
+              $env:REBUILD_RUN -eq $env:REFERENCE_RUN) {
+            throw 'Choose two different mpv build run IDs.'
           }
           $reference = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:REFERENCE_RUN" | ConvertFrom-Json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

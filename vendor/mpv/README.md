@@ -7,3 +7,5 @@ The Windows workflow and overlay are adapted from [immuch360/libmpv-builds at c8
 The two integration files register the pinned LuaJIT source in the upstream recipe. The build otherwise uses upstream mpv and does not ship an extra DirectX compiler DLL. 67 Cinema's MIT license covers its own code. The player and its dependencies keep their own licenses, included beside the binary.
 
 See [.github/workflows/mpv.yml](../../.github/workflows/mpv.yml) for the build procedure. The recipe and complete library source snapshots used by that build are packaged before compilation. Use `SOURCES.txt` to match the build inputs to `BUILDINFO.txt` and the SHA-256 results.
+
+The pinned mpv commit's committer time supplies `SOURCE_DATE_EPOCH` to the compiler and PE linker. The build records this value in `BUILDINFO.txt`. To verify the player, dispatch two separate runs of the same recipe revision with `independent_rebuild` enabled. Run [Compare independent mpv builds](../../.github/workflows/mpv-reproducibility.yml) with both run IDs. It checks the recorded dependencies and the original bytes of both Windows executables.

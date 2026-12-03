@@ -6,12 +6,17 @@ on:
     branches: [release/mpv-source-complete]
     paths: ['.github/workflows/mpv.yml', 'vendor/mpv/**']
   workflow_dispatch:
+    inputs:
+      independent_rebuild:
+        description: Run on a separate runner without waiting for another build on this ref
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: mpv-${{ github.ref }}
+  group: mpv-${{ inputs.independent_rebuild && github.run_id || github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -299,6 +304,12 @@ jobs:
             -r builds/windows/meson-requirements.txt
           bash app-source/vendor/mpv/configure-recipe.sh builds/windows recipe "$LUAJIT_REF"
 
+      - name: Set a deterministic compiler and linker timestamp
+        run: |
+          epoch=$(git -C src_packages/mpv show -s --format=%ct "$MPV_REF")
+          [[ "$epoch" =~ ^[0-9]+$ ]]
+          printf 'SOURCE_DATE_EPOCH=%s\nTZ=UTC\n' "$epoch" >> "$GITHUB_ENV"
+
       - name: Build mpv.exe
         run: |
           cmake -DTARGET_ARCH="$ARCH-w64-mingw32" -DCOMPILER_TOOLCHAIN=clang \
@@ -345,6 +356,7 @@ jobs:
             echo "container: $BUILD_IMAGE"
             echo "sources: pinned in windows/sources.lock and this workflow"
             echo "mpv: $MPV_REF ($(git -C src_packages/mpv describe --tags --always 2>/dev/null))"
+            echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
             echo "FFmpeg: $FFMPEG_REF ($(git -C src_packages/ffmpeg describe --tags --always 2>/dev/null))"
             echo "target: $ARCH-w64-mingw32, $(grep -E '^GCC_ARCH:' "build_$ARCH/CMakeCache.txt")"
             echo "LLVM: $(clang_root/bin/clang --version | head -1)"
