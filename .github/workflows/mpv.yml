@@ -332,6 +332,11 @@ jobs:
           name=67Cinema-mpv-Windows-x64
           for f in mpv.exe mpv.com; do
             [ -f "$dev/$f" ] || { echo "missing $f"; exit 1; }
+            debug=$(clang_root/bin/llvm-readobj --coff-debug-directory "$dev/$f")
+            if grep -q 'Type: CodeView' <<< "$debug"; then
+              echo "unexpected PDB reference in $f"
+              exit 1
+            fi
           done
 
           ninja -C "build_$ARCH" -t inputs mpv \
@@ -357,6 +362,7 @@ jobs:
             echo "sources: pinned in windows/sources.lock and this workflow"
             echo "mpv: $MPV_REF ($(git -C src_packages/mpv describe --tags --always 2>/dev/null))"
             echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
+            echo "PDB: disabled for release executables"
             echo "FFmpeg: $FFMPEG_REF ($(git -C src_packages/ffmpeg describe --tags --always 2>/dev/null))"
             echo "target: $ARCH-w64-mingw32, $(grep -E '^GCC_ARCH:' "build_$ARCH/CMakeCache.txt")"
             echo "LLVM: $(clang_root/bin/clang --version | head -1)"
