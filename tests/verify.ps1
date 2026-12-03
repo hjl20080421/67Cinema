@@ -225,3 +225,20 @@ if ($LASTEXITCODE -or -not ($application -match 'SelfTest:.*\[\]') -or -not ($ap
     throw 'Application smoke test failed'
 }
 'PASS application XAML, search screen, movie card, and season card render after upgrade.'
+
+foreach ($name in '主窗口.xaml','播放控制条.xaml') {
+    $asset = Join-Path $paths.Destination $name
+    $previous = [IO.File]::ReadAllBytes($asset)
+    $stderr = Join-Path $root 'asset-error.txt'
+    try {
+        [IO.File]::WriteAllBytes($asset, [byte[]]@())
+        $process = Start-Process -FilePath $engine -WindowStyle Hidden -Wait -PassThru -RedirectStandardError $stderr `
+            -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$entryPath+'"'),'-SelfTest')
+        try {
+            if ($process.ExitCode -eq 0 -or (Get-Content -LiteralPath $stderr -Raw) -notmatch '\bInvalidDataException\b') {
+                throw "The startup check did not identify the damaged $name asset."
+            }
+        } finally { $process.Dispose() }
+    } finally { [IO.File]::WriteAllBytes($asset, $previous) }
+}
+'PASS startup distinguishes missing markup roots from errors in library rendering.'
