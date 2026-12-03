@@ -37,6 +37,7 @@
   "操作出错：": "Action failed: ",
   "操作失败：": "Action failed: ",
   "界面加载失败，请按 F5 重试。": "Could not load the interface. Press F5 to try again.",
+  "程序文件 {0} 缺失或损坏。请用安装包原址修复。": "Program file {0} is missing or damaged. Run the installer again with the same app folder.",
   "查看": "Open",
   "查看季": "View seasons",
   "查看片源": "View sources",

@@ -846,7 +846,6 @@ $script:windowControls = $null
 $script:fsControls = $null
 $script:syncVolume = $false
 $script:pendingVolume = $null
-$script:controlsMarkup = (Read-DesktopMarkup (Join-Path $ScriptDir '播放控制条.xaml')).OuterXml
 
 function Get-PlayerControls {
     if ($script:windowControls) { $script:windowControls }

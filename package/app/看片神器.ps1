@@ -122,11 +122,22 @@ function Get-TaskName {
 # =====================================================================
 #                              界面
 # =====================================================================
-$xaml = Read-DesktopMarkup (Join-Path $ScriptDir '主窗口.xaml')
-
-
-$reader = New-Object System.Xml.XmlNodeReader $xaml
-$win = [Windows.Markup.XamlReader]::Load($reader)
+$asset = '主窗口.xaml'
+try {
+    $xaml = Read-DesktopMarkup (Join-Path $ScriptDir $asset)
+    $reader = New-Object System.Xml.XmlNodeReader $xaml
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    $asset = '播放控制条.xaml'
+    $controls = Read-DesktopMarkup (Join-Path $ScriptDir $asset)
+    $script:controlsMarkup = $controls.OuterXml
+    if (-not $controls.DocumentElement) { throw [IO.InvalidDataException]::new('Playback controls need a root element.') }
+} catch {
+    Add-DesktopDiagnostic 'ui.asset-error' -ThrottleSeconds 30
+    $message = (Get-UiText '程序文件 {0} 缺失或损坏。请用安装包原址修复。') -f $asset
+    if ($isTestRun) { throw [IO.InvalidDataException]::new($message, $_.Exception) }
+    [void][Windows.MessageBox]::Show($message, (Get-UiText '67影院'), 'OK', 'Error')
+    return
+}
 
 $ui = @{}
 foreach ($n in @('TitleBar', 'TitleLogo', 'BtnRefresh', 'BtnFolder', 'BtnDownloadDirectory', 'BtnMin', 'BtnMax', 'MaxGlyph', 'BtnClose', 'SectionTitle', 'DownloadStats', 'LaunchCoverHost',
