@@ -35,40 +35,44 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) ('67-assrt-job-' + [guid]::NewGu
 $request = Join-Path $scratch 'request.json'
 $stdout = Join-Path $scratch 'audio.txt'
 $stderr = Join-Path $scratch 'audio-error.txt'
-try {
-    if (-not $SubtitleMode -and -not $AudioLanguage) {
-        $mpv = Find-DesktopExecutable -Name 'mpv.exe' -Configured $cfg.mpv_exe -ToolFolder 'mpv'
-        if ($mpv) {
-            $argsList = @('--no-config','--no-sub-auto','--sid=no','--vo=null','--ao=null','--hwdec=no',
-                '--frames=1','--length=1','--term-playing-msg=67CINEMA_AUDIO=${current-tracks/audio/lang}','--',('"' + $files[0].FullName + '"'))
-            $options = @{ FilePath = $mpv; ArgumentList = $argsList; WindowStyle = 'Hidden'; PassThru = $true
-                RedirectStandardOutput = $stdout; RedirectStandardError = $stderr }
-            $process = $null
-            try {
-                $process = Start-Process @options
-                if ($process.WaitForExit(6500)) {
-                    $line = Get-Content -LiteralPath $stdout | Where-Object { $_ -match '^67CINEMA_AUDIO=[a-zA-Z_-]+$' } | Select-Object -First 1
-                    if ($line) { $AudioLanguage = $line.Substring('67CINEMA_AUDIO='.Length) }
-                }
-            } catch [System.ComponentModel.Win32Exception] {
-                Write-Verbose 'mpv audio probing is unavailable; use the standard Chinese subtitle preference.'
-            } finally {
-                if ($process) {
-                    if (-not $process.HasExited) { $process.Kill(); [void]$process.WaitForExit(3000) }
-                    $process.Dispose()
-                }
-            }
+
+function Get-VideoAudioLanguage([string]$MediaPath) {
+    $argsList = @('--no-config','--no-sub-auto','--sid=no','--vo=null','--ao=null','--hwdec=no',
+        '--frames=1','--length=1','--term-playing-msg=67CINEMA_AUDIO=${current-tracks/audio/lang}','--',('"' + $MediaPath + '"'))
+    $options = @{ FilePath = $mpv; ArgumentList = $argsList; WindowStyle = 'Hidden'; PassThru = $true
+        RedirectStandardOutput = $stdout; RedirectStandardError = $stderr }
+    $process = $null
+    try {
+        $process = Start-Process @options
+        if ($process.WaitForExit(6500)) {
+            $line = Get-Content -LiteralPath $stdout | Where-Object { $_ -match '^67CINEMA_AUDIO=[a-zA-Z_-]+$' } | Select-Object -First 1
+            if ($line) { $line.Substring('67CINEMA_AUDIO='.Length) }
+        }
+    } catch [System.ComponentModel.Win32Exception] {
+        Write-Verbose 'mpv audio probing is unavailable; use the standard Chinese subtitle preference.'
+    } finally {
+        if ($process) {
+            if (-not $process.HasExited) { $process.Kill(); [void]$process.WaitForExit(3000) }
+            $process.Dispose()
         }
     }
-    $mode = $SubtitleMode
-    if (-not $mode) {
-        $mode = if ((Get-PreferredSubtitleMode $AudioLanguage) -eq 'bilingual') { 'auto-en' } else { 'zh' }
+}
+
+try {
+    $mpv = $null
+    if (-not $SubtitleMode -and -not $AudioLanguage) {
+        $mpv = Find-DesktopExecutable -Name 'mpv.exe' -Configured $cfg.mpv_exe -ToolFolder 'mpv'
     }
     $folder = Split-Path $root -Leaf
     $parts = Split-CatalogQuery $(if ($ShowName) { $ShowName } else { $folder })
     if (-not $parts.Year) { $parts.Year = (Split-CatalogQuery $folder).Year }
     $targets = @(foreach ($file in $files) {
         $info = Get-EpisodeInfo -Name $file.Name
+        $mode = $SubtitleMode
+        if (-not $mode) {
+            $language = if ($mpv) { Get-VideoAudioLanguage $file.FullName } else { $AudioLanguage }
+            $mode = if ((Get-PreferredSubtitleMode $language) -eq 'bilingual') { 'auto-en' } else { 'zh' }
+        }
         @{ path = $file.FullName; episode = $info.Episode; mode = $mode }
     })
     $payload = @{ config = $ConfigPath; title = $parts.Title; year = $parts.Year; kind = $Kind
